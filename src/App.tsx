@@ -9,6 +9,7 @@ import { GasConfigModal } from './components/GasConfigModal';
 import { PanduanDeployModal } from './components/PanduanDeployModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { AppDialogHost } from './components/AppDialogModal';
+import { useAntiInspectProtection } from './hooks/useAntiInspectProtection';
 
 import { HomePage } from './pages/HomePage';
 import { SyaratPage } from './pages/SyaratPage';
@@ -19,6 +20,9 @@ import { SiswaDashboard } from './pages/dashboard/SiswaDashboard';
 import { GuruDashboard } from './pages/dashboard/GuruDashboard';
 
 export default function App() {
+  // Kunci klik kanan, View Page Source, dan Developer Tools pada seluruh browser
+  useAntiInspectProtection({ strictExamMode: false });
+
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
     const saved = gasService.getCurrentUser();
     if (typeof window !== 'undefined' && saved && saved.role === 'siswa') {

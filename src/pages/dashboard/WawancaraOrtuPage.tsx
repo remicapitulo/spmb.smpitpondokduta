@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { gasService } from '../../services/gasService';
+import { gasService, formatDateTimeWib } from '../../services/gasService';
 import { HasilObservasiOrtuData, WawancaraOrtuAnswerItem } from '../../types';
 import { QUESTIONS_CONFIG, DAFTAR_PEWAWANCARA_LIST } from '../../services/questionsConfig';
 import { StudentSearchCombobox } from '../../components/StudentSearchCombobox';
@@ -196,7 +196,7 @@ export const WawancaraOrtuPage: React.FC<Props> = ({ onOpenGasConfig, onOpenPand
       catatanKhusus: catatanKhususText,
       ttdOrtuBase64: savedOrtuResult?.ttdOrtuBase64 || '',
       ttdPewawancaraBase64: savedOrtuResult?.ttdPewawancaraBase64 || '',
-      createdAt: savedOrtuResult?.createdAt || new Date().toISOString()
+      createdAt: savedOrtuResult?.createdAt ? formatDateTimeWib(savedOrtuResult.createdAt) : formatDateTimeWib()
     };
 
     setReviewModalData(draftData);

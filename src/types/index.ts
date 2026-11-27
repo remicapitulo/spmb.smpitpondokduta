@@ -264,7 +264,7 @@ export interface PembiayaanCategory {
   catatan: string;           // 16. Catatan
 }
 
-// Asesmen Mandiri Siswa (Calon Siswa)
+// Asesmen Mandiri & Tes Potensi Siswa (Calon Murid)
 export interface WawancaraSiswaData {
   id: string;
   siswaId: string;
@@ -278,7 +278,36 @@ export interface WawancaraSiswaData {
   minatBakat: string[];
   citaCita: string;
   kegiatanWaktuLuang: string;
+  // Hasil Tes Potensi Murid (Kelompok 1: Akademik [Matematika, Bahasa Indonesia, IPA, Bahasa Inggris] & Kelompok 2: Psikotes)
+  jawabanTesPotensi?: Record<string, number>;
+  nilaiAkademikTotal?: number;
+  nilaiMatematika?: number;
+  nilaiBahasaIndonesia?: number;
+  nilaiIpa?: number;
+  nilaiBahasaInggris?: number;
+  benarMatematika?: number;
+  benarBahasaIndonesia?: number;
+  benarIpa?: number;
+  benarBahasaInggris?: number;
+  nilaiPsikotes?: number;
+  benarPsikotes?: number;
+  statusTesAkademik?: 'BELUM' | 'PROSES' | 'SELESAI';
+  statusTesPsikotes?: 'BELUM' | 'PROSES' | 'SELESAI';
+  waktuSelesaiTesPotensi?: string;
+  // Status Sanksi / Blokir Kecurangan (Mencontek) saat Tes Potensi Murid
+  isBlockedTpa?: boolean;
+  alasanBlokirTpa?: string;
+  waktuBlokirTpa?: string;
+  diblokirOleh?: string;
   updatedAt: string;
+}
+
+export interface JadwalTesPotensiConfig {
+  aktif: boolean;
+  waktuBuka: string; // format YYYY-MM-DDTHH:mm
+  waktuTutup: string; // format YYYY-MM-DDTHH:mm
+  keterangan?: string;
+  updatedAt?: string;
 }
 
 export type ObservasiGuruData = ObservasiSiswaData;
@@ -346,6 +375,7 @@ export interface DataIndukSiswa {
   namaAyah: string;
   tempatTanggalLahirAyah: string;
   agamaAyah: string;
+  kewarganegaraanAyah?: string;
   pendidikanAyah: string;
   pekerjaanAyah: string;
   penghasilanAyah: string;
@@ -356,6 +386,7 @@ export interface DataIndukSiswa {
   namaIbu: string;
   tempatTanggalLahirIbu: string;
   agamaIbu: string;
+  kewarganegaraanIbu?: string;
   pendidikanIbu: string;
   pekerjaanIbu: string;
   penghasilanIbu: string;
@@ -366,11 +397,13 @@ export interface DataIndukSiswa {
   namaWali?: string;
   tempatTanggalLahirWali?: string;
   agamaWali?: string;
+  kewarganegaraanWali?: string;
   pendidikanWali?: string;
   pekerjaanWali?: string;
   penghasilanWali?: string;
   alamatWali?: string;
   noHpWali?: string;
+  emailWali?: string;
   statusHubunganWali?: string;
   statusKelulusan: string;
   tahunPelajaran: string;

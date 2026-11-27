@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { DataIndukSiswa, DataSiswa, StatusKelulusanInfo } from '../../types';
 import { gasService } from '../../services/gasService';
 import { BukuIndukPrintView } from './BukuIndukPrintView';
+import { CoverRaporPrintView } from './CoverRaporPrintView';
 import { showAppAlert, showAppConfirm } from '../../components/AppDialogModal';
 import { 
   BookOpen, 
@@ -17,6 +18,7 @@ import {
   UserCheck, 
   Trash2, 
   FileSpreadsheet, 
+  FileText,
   AlertCircle,
   ExternalLink,
   ShieldCheck,
@@ -50,8 +52,9 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
   const [editingNisMap, setEditingNisMap] = useState<{ [noPend: string]: string }>({});
   const [savedNisNotify, setSavedNisNotify] = useState<{ [noPend: string]: boolean }>({});
   
-  // Modal Print Lembar Buku Induk
+  // Modal Print Lembar Buku Induk & Cover Rapor Siswa
   const [selectedPrintItem, setSelectedPrintItem] = useState<DataIndukSiswa | null>(null);
+  const [selectedCoverRaporItem, setSelectedCoverRaporItem] = useState<DataIndukSiswa | null>(null);
 
   // Modal Generator NIS Otomatis
   const [showNisModal, setShowNisModal] = useState(false);
@@ -69,9 +72,12 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
     };
   }, []);
 
+  const [dbTick, setDbTick] = useState(0);
+
   const loadDataInduk = () => {
     const list = gasService.getDataIndukList();
     setDataIndukList(list);
+    setDbTick(t => t + 1);
     // Inisialisasi map input NIS
     const nisMap: { [noPend: string]: string } = {};
     list.forEach(item => {
@@ -88,13 +94,21 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
     const lulusNoPendSet = new Set<string>();
 
     lulusList.forEach(l => {
-      if (l.status === 'LULUS') lulusNoPendSet.add(l.noPendaftaran.toUpperCase());
+      const statusUpper = String(l.status || '').trim().toUpperCase();
+      const noPendUpper = String(l.noPendaftaran || '').trim().toUpperCase();
+      if ((statusUpper === 'LULUS' || statusUpper === 'DITERIMA') && noPendUpper) {
+        lulusNoPendSet.add(noPendUpper);
+      }
     });
 
     const rawObs = localStorage.getItem('spmb_pd_observasi_siswa_list');
     const obsList: any[] = rawObs ? JSON.parse(rawObs) : [];
     obsList.forEach(o => {
-      if (o.rekomendasi === 'Diterima') lulusNoPendSet.add(o.noPendaftaran.toUpperCase());
+      const rek = String(o.rekomendasi || '').trim().toLowerCase();
+      const noPendUpper = String(o.noPendaftaran || '').trim().toUpperCase();
+      if (rek === 'diterima' && noPendUpper) {
+        lulusNoPendSet.add(noPendUpper);
+      }
     });
 
     const rawSiswa = localStorage.getItem('spmb_pd_siswa_data');
@@ -104,50 +118,73 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
     const seenPend = new Set<string>();
     const allSiswa: DataSiswa[] = [];
     allSiswaRaw.forEach(s => {
-      const np = (s.noPendaftaran || '').trim().toUpperCase();
-      if (!np || !seenPend.has(np)) {
-        if (np) seenPend.add(np);
-        allSiswa.push(s);
+      const np = String(s.noPendaftaran || '').trim().toUpperCase();
+      if (!np) return;
+      if (!seenPend.has(np)) {
+        seenPend.add(np);
+        allSiswa.push({
+          ...s,
+          noPendaftaran: String(s.noPendaftaran || '').trim()
+        });
       }
     });
 
     if (filterCandidateMode === 'lulus') {
-      const filtered = allSiswa.filter(s => lulusNoPendSet.has(s.noPendaftaran.toUpperCase()));
+      const filtered = allSiswa.filter(s => lulusNoPendSet.has(String(s.noPendaftaran || '').trim().toUpperCase()));
       return filtered.length > 0 ? filtered : allSiswa;
     }
     return allSiswa;
-  }, [students, filterCandidateMode]);
+  }, [students, filterCandidateMode, dbTick]);
 
   // Siswa yang sudah masuk ke Data Induk
   const existingIndukMap = useMemo(() => {
     const map = new Set<string>();
-    dataIndukList.forEach(d => map.add(d.noPendaftaran.toUpperCase()));
+    dataIndukList.forEach(d => {
+      const np = String(d.noPendaftaran || '').trim().toUpperCase();
+      if (np) map.add(np);
+    });
     return map;
   }, [dataIndukList]);
 
   // Filter Siswa Lulus yang BELUM disalin ke Data Induk
   const pendingLulusStudents = useMemo(() => {
-    return lulusStudents.filter(s => !existingIndukMap.has(s.noPendaftaran.toUpperCase()));
+    return lulusStudents.filter(s => !existingIndukMap.has(String(s.noPendaftaran || '').trim().toUpperCase()));
   }, [lulusStudents, existingIndukMap]);
+
+  // Pastikan selectedToCopy hanya berisi siswa yang memang masih ada di daftar pendingLulusStudents
+  const validSelectedToCopy = useMemo(() => {
+    const pendingSet = new Set(pendingLulusStudents.map(s => String(s.noPendaftaran || '').trim().toUpperCase()));
+    return selectedToCopy.filter(id => pendingSet.has(String(id || '').trim().toUpperCase()));
+  }, [selectedToCopy, pendingLulusStudents]);
+
+  const isAllPendingSelected = useMemo(() => {
+    return pendingLulusStudents.length > 0 && validSelectedToCopy.length === pendingLulusStudents.length;
+  }, [pendingLulusStudents, validSelectedToCopy]);
 
   // Handler Pilih Semua Murid Lulus yang belum disalin
   const handleToggleSelectAll = () => {
-    if (selectedToCopy.length === pendingLulusStudents.length && pendingLulusStudents.length > 0) {
+    if (isAllPendingSelected) {
       setSelectedToCopy([]);
     } else {
-      setSelectedToCopy(pendingLulusStudents.map(s => s.noPendaftaran));
+      setSelectedToCopy(pendingLulusStudents.map(s => String(s.noPendaftaran || '').trim()));
     }
   };
 
   const handleToggleSelectOne = (noPend: string) => {
-    setSelectedToCopy(prev => 
-      prev.includes(noPend) ? prev.filter(c => c !== noPend) : [...prev, noPend]
-    );
+    const targetKey = String(noPend || '').trim().toUpperCase();
+    if (!targetKey) return;
+    setSelectedToCopy(prev => {
+      const exists = prev.some(c => String(c || '').trim().toUpperCase() === targetKey);
+      if (exists) {
+        return prev.filter(c => String(c || '').trim().toUpperCase() !== targetKey);
+      }
+      return [...prev, String(noPend || '').trim()];
+    });
   };
 
   // Eksekusi Salin Murid Lulus ke Data Induk Sekolah
   const handleCopySelectedToDataInduk = async () => {
-    if (selectedToCopy.length === 0) {
+    if (validSelectedToCopy.length === 0) {
       showAppAlert({
         title: 'Pilih Calon Murid Terlebih Dahulu',
         message: 'Silakan centang murid yang dinyatakan Diterima untuk disalin ke Buku Induk Sekolah terlebih dahulu.',
@@ -158,7 +195,7 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
 
     const confirmed = await showAppConfirm({
       title: 'Salin ke Buku Induk Sekolah?',
-      message: `Salin ${selectedToCopy.length} calon murid terpilih ke database Buku Induk Sekolah?`,
+      message: `Salin ${validSelectedToCopy.length} calon murid terpilih ke database Buku Induk Sekolah?`,
       subMessage: 'Seluruh 67 parameter biodata murid dan orang tua akan disalin otomatis ke Buku Induk.',
       variant: 'info',
       confirmText: 'Ya, Salin Sekarang',
@@ -167,7 +204,7 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
     if (!confirmed) return;
 
     setSaving(true);
-    const res = await gasService.copyLulusToDataInduk(selectedToCopy);
+    const res = await gasService.copyLulusToDataInduk(validSelectedToCopy);
     setSaving(false);
     setSelectedToCopy([]);
     loadDataInduk();
@@ -465,21 +502,23 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={handleToggleSelectAll}
               disabled={pendingLulusStudents.length === 0}
               className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 transition cursor-pointer disabled:opacity-40"
             >
-              {selectedToCopy.length === pendingLulusStudents.length && pendingLulusStudents.length > 0
+              {isAllPendingSelected
                 ? 'Batal Pilih Semua'
                 : 'Pilih Semua Siswa'}
             </button>
             <button
+              type="button"
               onClick={handleCopySelectedToDataInduk}
-              disabled={selectedToCopy.length === 0 || saving}
+              disabled={validSelectedToCopy.length === 0 || saving}
               className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 text-xs font-black flex items-center gap-1.5 shadow-sm transition disabled:opacity-40 cursor-pointer"
             >
               <Copy className="w-4 h-4" />
-              <span>Salin Terpilih ({selectedToCopy.length})</span>
+              <span>Salin Terpilih ({validSelectedToCopy.length})</span>
             </button>
           </div>
         </div>
@@ -526,30 +565,45 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {pendingLulusStudents.map((siswa, idx) => {
-              const isSelected = selectedToCopy.includes(siswa.noPendaftaran);
+              const cleanNo = String(siswa.noPendaftaran || '').trim();
+              const isSelected = validSelectedToCopy.some(
+                c => String(c || '').trim().toUpperCase() === cleanNo.toUpperCase()
+              );
               return (
                 <div
-                  key={`pending-siswa-${siswa.noPendaftaran}-${idx}`}
-                  onClick={() => handleToggleSelectOne(siswa.noPendaftaran)}
-                  className={`p-3.5 rounded-2xl border transition cursor-pointer flex items-center justify-between gap-3 ${
+                  key={`pending-siswa-${cleanNo}-${idx}`}
+                  role="checkbox"
+                  aria-checked={isSelected}
+                  tabIndex={0}
+                  onClick={() => handleToggleSelectOne(cleanNo)}
+                  onKeyDown={(e) => {
+                    if (e.key === ' ' || e.key === 'Enter') {
+                      e.preventDefault();
+                      handleToggleSelectOne(cleanNo);
+                    }
+                  }}
+                  className={`p-3.5 rounded-2xl border transition cursor-pointer select-none flex items-center justify-between gap-3 ${
                     isSelected 
                       ? 'bg-amber-50/80 border-amber-400 shadow-xs' 
                       : 'bg-slate-50 hover:bg-slate-100/70 border-slate-200'
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => handleToggleSelectOne(siswa.noPendaftaran)}
-                      className="w-4 h-4 accent-amber-600 rounded cursor-pointer"
-                    />
+                    <div
+                      className={`w-4 h-4 rounded flex items-center justify-center border transition shrink-0 ${
+                        isSelected
+                          ? 'bg-amber-600 border-amber-600 text-white'
+                          : 'bg-white border-slate-400 text-transparent'
+                      }`}
+                    >
+                      <Check className="w-3 h-3 stroke-[3]" />
+                    </div>
                     <div className="truncate">
                       <div className="font-bold text-xs text-slate-900 truncate">
                         {siswa.namaLengkap}
                       </div>
                       <div className="text-[11px] text-slate-500 flex items-center gap-2">
-                        <span className="font-mono">{siswa.noPendaftaran}</span>
+                        <span className="font-mono">{cleanNo}</span>
                         <span>•</span>
                         <span className="truncate">{siswa.asalSekolah || 'SD/MI'}</span>
                       </div>
@@ -733,15 +787,23 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
                           <button
                             onClick={() => setSelectedPrintItem(item)}
                             title="Buka & Unduh Lembar Buku Induk Murid (PDF)"
-                            className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold flex items-center gap-1 shadow-xs transition cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold flex items-center gap-1 shadow-xs transition cursor-pointer whitespace-nowrap"
                           >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>Unduh PDF</span>
+                            <Download className="w-3.5 h-3.5 shrink-0" />
+                            <span>Buku Induk</span>
+                          </button>
+                          <button
+                            onClick={() => setSelectedCoverRaporItem(item)}
+                            title="Buka & Unduh PDF Cover Rapor Siswa (3 Halaman: Cover Rapor, Petunjuk Penggunaan, Biodata Murid)"
+                            className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center gap-1 shadow-xs transition cursor-pointer whitespace-nowrap"
+                          >
+                            <FileText className="w-3.5 h-3.5 shrink-0" />
+                            <span>Cover Rapor</span>
                           </button>
                           <button
                             onClick={() => handleDeleteFromDataInduk(item.noPendaftaran, item.namaLengkap)}
                             title="Hapus dari Data Induk"
-                            className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -835,12 +897,19 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
       )}
 
       {/* ===================================================================== */}
-      {/* 5. MODAL CETAK LEMBAR BUKU INDUK SISWA                                */}
+      {/* 5. MODAL CETAK LEMBAR BUKU INDUK SISWA & COVER RAPOR SISWA            */}
       {/* ===================================================================== */}
       {selectedPrintItem && (
         <BukuIndukPrintView
           data={selectedPrintItem}
           onClose={() => setSelectedPrintItem(null)}
+        />
+      )}
+
+      {selectedCoverRaporItem && (
+        <CoverRaporPrintView
+          data={selectedCoverRaporItem}
+          onClose={() => setSelectedCoverRaporItem(null)}
         />
       )}
 

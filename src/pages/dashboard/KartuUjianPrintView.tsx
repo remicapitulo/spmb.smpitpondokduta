@@ -544,7 +544,7 @@ export const KartuUjianPrintView: React.FC<Props> = ({ siswa: rawSiswaProp, onCl
               ) : (
                 <>
                   <FileText className="w-4 h-4 text-emerald-400" />
-                  <span>Unduh PDF Resmi</span>
+                  <span>Unduh PDF</span>
                 </>
               )}
             </button>

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="240" viewBox="0 0 220 240" fill="none">
+  <defs>
+    <linearGradient id="cylBody" x1="46" y1="0" x2="174" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E2E8F0"/>
+      <stop offset="32%" stop-color="#F8FAFC"/>
+      <stop offset="72%" stop-color="#E2E8F0"/>
+      <stop offset="100%" stop-color="#CBD5E1"/>
+    </linearGradient>
+    <linearGradient id="cylTop" x1="46" y1="30" x2="174" y2="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EFF6FF"/>
+      <stop offset="100%" stop-color="#DBEAFE"/>
+    </linearGradient>
+  </defs>
+  <rect width="220" height="240" rx="12" fill="#FFFFFF"/>
+  <!-- Subtle floor shadow -->
+  <ellipse cx="110" cy="204" rx="70" ry="18" fill="#F1F5F9"/>
+  <!-- Cylinder body fill -->
+  <path d="M46 50 V192 A64 20 0 0 0 174 192 V50 Z" fill="url(#cylBody)"/>
+  <!-- Hidden back arc of bottom base -->
+  <path d="M46 192 A64 20 0 0 1 174 192" stroke="#94A3B8" stroke-width="1.8" stroke-dasharray="5 4"/>
+  <!-- Visible cylinder vertical edges + front bottom arc -->
+  <path d="M46 50 V192 A64 20 0 0 0 174 192 V50" stroke="#1E293B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Top circular face -->
+  <ellipse cx="110" cy="50" rx="64" ry="20" fill="url(#cylTop)" stroke="#1E293B" stroke-width="2.4"/>
+  <!-- Subtle highlight rim on top edge -->
+  <path d="M58 56 A54 14 0 0 0 162 56" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" opacity="0.7"/>
+</svg>

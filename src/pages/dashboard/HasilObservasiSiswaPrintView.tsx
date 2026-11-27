@@ -240,10 +240,10 @@ export const HasilObservasiSiswaPrintView: React.FC<Props> = ({ data, onClose })
             </tbody>
           </table>
 
-          {/* Catatan Penguji */}
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
-            <span className="font-bold text-slate-800 block">Catatan Khusus Penguji Siswa:</span>
-            <p className="text-slate-700">{data.catatanPenguji || '-'}</p>
+          {/* Catatan Rekomendasi */}
+          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
+            <span className="font-bold text-slate-900 block">Catatan Rekomendasi (HRD · Psikolog · Pakar Akademisi):</span>
+            <p className="text-slate-700 whitespace-pre-line leading-relaxed">{data.catatanPenguji || '-'}</p>
           </div>
 
           {/* Pengesahan Dokumen Resmi via QR Code (Tanda tangan manual dihapus, digantikan QR Code verifikasi resmi) */}

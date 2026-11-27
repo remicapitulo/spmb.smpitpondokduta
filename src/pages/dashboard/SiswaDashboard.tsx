@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { gasService } from '../../services/gasService';
+import { gasService, formatDateTimeWib } from '../../services/gasService';
 import { 
   DataSiswa, 
   WawancaraSiswaData, 
@@ -11,6 +11,7 @@ import {
 import { KartuUjianPrintView } from './KartuUjianPrintView';
 import { HasilWawancaraOrtuPrintView } from './HasilWawancaraOrtuPrintView';
 import { FormBiodataSiswaLengkap } from './FormBiodataSiswaLengkap';
+import { TesPotensiMuridPanel } from './TesPotensiMuridPanel';
 import { showAppAlert } from '../../components/AppDialogModal';
 import { 
   Users, 
@@ -20,6 +21,7 @@ import {
   Save, 
   Plus, 
   BookOpen, 
+  Brain,
   HeartHandshake, 
   ShieldAlert,
   Smartphone,
@@ -73,6 +75,7 @@ export const SiswaDashboard: React.FC<Props> = ({
   // Form states
   const [biodataForm, setBiodataForm] = useState<Partial<DataSiswa>>({});
   const [wawancaraSiswaForm, setWawancaraSiswaForm] = useState<Partial<WawancaraSiswaData>>({});
+  const [asesmenSubTab, setAsesmenSubTab] = useState<'TES_POTENSI' | 'ASESMEN_MANDIRI'>('TES_POTENSI');
   const [formOrtu34, setFormOrtu34] = useState<Partial<FormWawancaraOrtuPDF>>({});
 
   // Isian tambahan 'Yang Lain'
@@ -312,7 +315,7 @@ export const SiswaDashboard: React.FC<Props> = ({
         q33_harapanSekolah: rawMap[42] || '',
         q34_ttdMeterai: (rawMap[43] as any) || '',
         pernyataanSetuju: Boolean(rawMap[44] && rawMap[44].toUpperCase().includes('SETUJU')),
-        updatedAt: new Date().toISOString()
+        updatedAt: formatDateTimeWib()
       });
     }
     setLoading(false);
@@ -422,6 +425,27 @@ export const SiswaDashboard: React.FC<Props> = ({
       title: 'Asesmen Mandiri Berhasil Disimpan',
       message: 'Alhamdulillah! Formulir Asesmen Mandiri Murid telah berhasil disimpan.',
       subMessage: 'Isian asesmen mandiri ini akan menjadi rujukan bagi tim penguji saat sesi observasi murid.',
+      variant: 'success',
+      confirmText: 'Selesai',
+    });
+  };
+
+  // Simpan Hasil Tes Potensi Murid (Akademik & Psikotes)
+  const handleSaveTesPotensiMurid = async (updatedPayload: Partial<WawancaraSiswaData>) => {
+    setSaving(true);
+    await gasService.saveWawancaraSiswa({
+      ...updatedPayload,
+      siswaId: biodataForm.id || '',
+      noPendaftaran: biodataForm.noPendaftaran || selectedNoPendaftaran || '',
+      namaLengkap: biodataForm.namaLengkap || '',
+    } as WawancaraSiswaData);
+    setSaving(false);
+    setSaveSuccessMsg('Jawaban Tes Potensi Murid (Akademik & Psikotes) berhasil disimpan!');
+    setTimeout(() => setSaveSuccessMsg(''), 3500);
+    showAppAlert({
+      title: 'Jawaban Tes Potensi Tersimpan',
+      message: 'Alhamdulillah! Seluruh jawaban Tes Potensi Akademik dan Psikotes Ananda telah berhasil disimpan dan diserahkan.',
+      subMessage: 'Hasil penilaian akan direkap secara otomatis oleh Tim Penguji SPMB SMPIT Pondok Duta.',
       variant: 'success',
       confirmText: 'Selesai',
     });
@@ -596,7 +620,7 @@ export const SiswaDashboard: React.FC<Props> = ({
           <div className="min-w-0">
             <div className="text-xs sm:text-sm font-extrabold leading-snug">2. Asesmen Murid</div>
             <div className={`text-[11px] leading-tight mt-0.5 ${activeTab === 'wawancara-siswa' ? 'text-emerald-100' : 'text-slate-500'}`}>
-              Asesmen Mandiri Anak
+              Tes Potensi &amp; Asesmen Mandiri
             </div>
           </div>
         </button>
@@ -664,79 +688,180 @@ export const SiswaDashboard: React.FC<Props> = ({
         />
       )}
 
-      {/* TAB 2: ASESMEN MANDIRI SISWA */}
+      {/* TAB 2: ASESMEN MURID (TES POTENSI MURID & ASESMEN MANDIRI) */}
       {activeTab === 'wawancara-siswa' && (
-        <form onSubmit={handleSaveWawancaraSiswa} className="space-y-6">
-          <div className="p-6 sm:p-8 rounded-3xl bg-white border border-slate-200/80 shadow-sm space-y-4 text-xs">
-            <h3 className="text-base font-bold text-slate-900 border-b border-slate-100 pb-2">
-              Asesmen Mandiri Calon Murid
-            </h3>
-            
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Kebiasaan Sholat 5 Waktu</label>
-                <select
-                  value={wawancaraSiswaForm.kebiasaanSholat || ''}
-                  onChange={(e) => setWawancaraSiswaForm({ ...wawancaraSiswaForm, kebiasaanSholat: e.target.value as any })}
-                  className="w-full p-2.5 rounded-xl border border-slate-300 bg-white"
+        <div className="space-y-6">
+          {/* Sub-Menu Pilihan di dalam 2. Asesmen Murid */}
+          <div className="p-3 rounded-2xl bg-white border border-slate-200/90 shadow-sm flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setAsesmenSubTab('TES_POTENSI')}
+              className={`flex-1 min-w-[240px] p-3.5 rounded-xl font-bold text-xs flex items-center justify-between gap-3 transition cursor-pointer border ${
+                asesmenSubTab === 'TES_POTENSI'
+                  ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
+                  : 'bg-slate-50 hover:bg-emerald-50/70 text-slate-700 border-slate-200'
+              }`}
+            >
+              <div className="flex items-center gap-3 text-left">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    asesmenSubTab === 'TES_POTENSI'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-emerald-100 text-emerald-700'
+                  }`}
                 >
-                  <option value="">-- Pilih Kebiasaan Sholat --</option>
-                  <option value="Selalu Berjamaah di Masjid">Selalu Berjamaah di Masjid</option>
-                  <option value="Tepat Waktu Mandiri">Tepat Waktu Mandiri</option>
-                  <option value="Kadang Perlu Diingatkan">Kadang Perlu Diingatkan</option>
-                  <option value="Sering Terlambat">Sering Terlambat</option>
-                </select>
+                  <Brain className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-xs sm:text-sm font-black">
+                    Tes Potensi Murid (Akademik &amp; Psikotes)
+                  </div>
+                  <div
+                    className={`text-[11px] font-medium ${
+                      asesmenSubTab === 'TES_POTENSI' ? 'text-emerald-100' : 'text-slate-500'
+                    }`}
+                  >
+                    1. Akademik (Matematika, Indonesia, IPA, Inggris) • 2. Psikotes
+                  </div>
+                </div>
               </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Jumlah Juz Hafalan Saat Ini</label>
-                <select
-                  value={wawancaraSiswaForm.jumlahJuzHafalan || ''}
-                  onChange={(e) => setWawancaraSiswaForm({ ...wawancaraSiswaForm, jumlahJuzHafalan: e.target.value as any })}
-                  className="w-full p-2.5 rounded-xl border border-slate-300 bg-white"
-                >
-                  <option value="">-- Pilih Jumlah Juz Hafalan --</option>
-                  <option value="> 5 Juz">&gt; 5 Juz</option>
-                  <option value="3 - 5 Juz">3 - 5 Juz</option>
-                  <option value="Juz 29 - 30 (2 Juz)">Juz 29 - 30 (2 Juz)</option>
-                  <option value="Juz 30 (Lengkap)">Juz 30 (Lengkap)</option>
-                  <option value="Juz 30 (Sebagian)">Juz 30 (Sebagian)</option>
-                  <option value="Belum Ada">Belum Ada</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Motivasi Masuk SMPIT Pondok Duta</label>
-              <textarea
-                rows={2}
-                value={wawancaraSiswaForm.motivasiMasukSMPIT || ''}
-                onChange={(e) => setWawancaraSiswaForm({ ...wawancaraSiswaForm, motivasiMasukSMPIT: e.target.value })}
-                className="w-full p-2.5 rounded-xl border border-slate-300"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Cita-cita Mulia</label>
-              <input
-                type="text"
-                value={wawancaraSiswaForm.citaCita || ''}
-                onChange={(e) => setWawancaraSiswaForm({ ...wawancaraSiswaForm, citaCita: e.target.value })}
-                className="w-full p-2.5 rounded-xl border border-slate-300"
-              />
-            </div>
-
-            <div className="pt-4 border-t border-slate-100 flex justify-end">
-              <button
-                type="submit"
-                disabled={saving}
-                className="px-6 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-sm transition"
+              <span
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-black shrink-0 ${
+                  asesmenSubTab === 'TES_POTENSI'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-emerald-100 text-emerald-800'
+                }`}
               >
-                <Save className="w-4 h-4 inline-block mr-1" />
-                <span>Simpan Asesmen Murid</span>
-              </button>
-            </div>
+                85 Soal CBT
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAsesmenSubTab('ASESMEN_MANDIRI')}
+              className={`flex-1 min-w-[240px] p-3.5 rounded-xl font-bold text-xs flex items-center justify-between gap-3 transition cursor-pointer border ${
+                asesmenSubTab === 'ASESMEN_MANDIRI'
+                  ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
+                  : 'bg-slate-50 hover:bg-emerald-50/70 text-slate-700 border-slate-200'
+              }`}
+            >
+              <div className="flex items-center gap-3 text-left">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    asesmenSubTab === 'ASESMEN_MANDIRI'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-emerald-100 text-emerald-700'
+                  }`}
+                >
+                  <BookOpen className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-xs sm:text-sm font-black">
+                    Formulir Asesmen Mandiri &amp; Ibadah
+                  </div>
+                  <div
+                    className={`text-[11px] font-medium ${
+                      asesmenSubTab === 'ASESMEN_MANDIRI' ? 'text-emerald-100' : 'text-slate-500'
+                    }`}
+                  >
+                    Kebiasaan Sholat 5 Waktu, Hafalan Al-Qur'an, Motivasi &amp; Cita-cita
+                  </div>
+                </div>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-black shrink-0 ${
+                  asesmenSubTab === 'ASESMEN_MANDIRI'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                Isian Mandiri
+              </span>
+            </button>
           </div>
-        </form>
+
+          {asesmenSubTab === 'TES_POTENSI' ? (
+            <TesPotensiMuridPanel
+              wawancaraSiswaForm={wawancaraSiswaForm}
+              setWawancaraSiswaForm={setWawancaraSiswaForm}
+              onSaveTesPotensi={handleSaveTesPotensiMurid}
+              saving={saving}
+              isAdminPreview={currentUser?.role === 'admin'}
+            />
+          ) : (
+            <form onSubmit={handleSaveWawancaraSiswa} className="space-y-6">
+              <div className="p-6 sm:p-8 rounded-3xl bg-white border border-slate-200/80 shadow-sm space-y-4 text-xs">
+                <h3 className="text-base font-bold text-slate-900 border-b border-slate-100 pb-2">
+                  Asesmen Mandiri Calon Murid
+                </h3>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Kebiasaan Sholat 5 Waktu</label>
+                    <select
+                      value={wawancaraSiswaForm.kebiasaanSholat || ''}
+                      onChange={(e) => setWawancaraSiswaForm({ ...wawancaraSiswaForm, kebiasaanSholat: e.target.value as any })}
+                      className="w-full p-2.5 rounded-xl border border-slate-300 bg-white"
+                    >
+                      <option value="">-- Pilih Kebiasaan Sholat --</option>
+                      <option value="Selalu Berjamaah di Masjid">Selalu Berjamaah di Masjid</option>
+                      <option value="Tepat Waktu Mandiri">Tepat Waktu Mandiri</option>
+                      <option value="Kadang Perlu Diingatkan">Kadang Perlu Diingatkan</option>
+                      <option value="Sering Terlambat">Sering Terlambat</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Jumlah Juz Hafalan Saat Ini</label>
+                    <select
+                      value={wawancaraSiswaForm.jumlahJuzHafalan || ''}
+                      onChange={(e) => setWawancaraSiswaForm({ ...wawancaraSiswaForm, jumlahJuzHafalan: e.target.value as any })}
+                      className="w-full p-2.5 rounded-xl border border-slate-300 bg-white"
+                    >
+                      <option value="">-- Pilih Jumlah Juz Hafalan --</option>
+                      <option value="> 5 Juz">&gt; 5 Juz</option>
+                      <option value="3 - 5 Juz">3 - 5 Juz</option>
+                      <option value="Juz 29 - 30 (2 Juz)">Juz 29 - 30 (2 Juz)</option>
+                      <option value="Juz 30 (Lengkap)">Juz 30 (Lengkap)</option>
+                      <option value="Juz 30 (Sebagian)">Juz 30 (Sebagian)</option>
+                      <option value="Belum Ada">Belum Ada</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Motivasi Masuk SMPIT Pondok Duta</label>
+                  <textarea
+                    rows={2}
+                    value={wawancaraSiswaForm.motivasiMasukSMPIT || ''}
+                    onChange={(e) => setWawancaraSiswaForm({ ...wawancaraSiswaForm, motivasiMasukSMPIT: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-slate-300"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Cita-cita Mulia</label>
+                  <input
+                    type="text"
+                    value={wawancaraSiswaForm.citaCita || ''}
+                    onChange={(e) => setWawancaraSiswaForm({ ...wawancaraSiswaForm, citaCita: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-slate-300"
+                  />
+                </div>
+
+                <div className="pt-4 border-t border-slate-100 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-6 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-sm transition cursor-pointer"
+                  >
+                    <Save className="w-4 h-4 inline-block mr-1" />
+                    <span>Simpan Asesmen Mandiri</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+        </div>
       )}
 
       {/* TAB 3: FORMULIR WAWANCARA ORANG TUA (DIKELOMPOKKAN SESUAI FORM PEWAWANCARA) */}

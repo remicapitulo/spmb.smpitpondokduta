@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="104" viewBox="0 0 160 104" fill="none">
+  <defs>
+    <linearGradient id="arrowIndigo" x1="32" y1="24" x2="128" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#4338CA"/>
+    </linearGradient>
+  </defs>
+  <rect width="160" height="104" rx="10" fill="#FFFFFF"/>
+  <!-- Block arrow pointing RIGHT -->
+  <path d="M34 38 H86 V21 L126 52 L86 83 V66 H34 V38 Z" fill="url(#arrowIndigo)" stroke="#312E81" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Subtle inner highlight -->
+  <path d="M40 44 H88 V31 L116 52" stroke="#A5B4FC" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.7"/>
+</svg>

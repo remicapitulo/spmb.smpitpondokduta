@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="108" viewBox="0 0 160 108" fill="none">
+  <rect width="160" height="108" rx="10" fill="#FFFFFF"/>
+  <!-- Subtle ground surface line -->
+  <line x1="22" y1="88" x2="138" y2="88" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>
+  <!-- Upright triangle resting on wide base -->
+  <polygon points="80,20 116,86 44,86" fill="#EFF6FF" stroke="#2563EB" stroke-width="3" stroke-linejoin="round"/>
+</svg>

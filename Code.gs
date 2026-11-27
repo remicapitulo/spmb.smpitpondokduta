@@ -303,6 +303,254 @@ function safeCellString(val) {
   return str;
 }
 
+function parseToValidDate(val) {
+  if (val === undefined || val === null || val === "") return null;
+  if (Object.prototype.toString.call(val) === "[object Date]") {
+    return isNaN(val.getTime()) ? null : val;
+  }
+  if (typeof val === "number") {
+    var dNum = new Date(val);
+    return isNaN(dNum.getTime()) ? null : dNum;
+  }
+  var str = String(val).trim();
+  if (!str || str === "-") return null;
+
+  // 1. Format Indonesia: dd/MM/yyyy HH:mm:ss atau dd-MM-yyyy HH:mm:ss (mendukung pemisah : atau .)
+  var mDmyTime = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:[\s,]+(\d{1,2})[:\.](\d{1,2})(?:[:\.](\d{1,2}))?)?/);
+  if (mDmyTime) {
+    var day = parseInt(mDmyTime[1], 10);
+    var month = parseInt(mDmyTime[2], 10);
+    var year = parseInt(mDmyTime[3], 10);
+    var hr = mDmyTime[4] !== undefined ? parseInt(mDmyTime[4], 10) : 0;
+    var min = mDmyTime[5] !== undefined ? parseInt(mDmyTime[5], 10) : 0;
+    var sec = mDmyTime[6] !== undefined ? parseInt(mDmyTime[6], 10) : 0;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      var isoWib = year + "-" +
+        (month < 10 ? "0" + month : month) + "-" +
+        (day < 10 ? "0" + day : day) + "T" +
+        (hr < 10 ? "0" + hr : hr) + ":" +
+        (min < 10 ? "0" + min : min) + ":" +
+        (sec < 10 ? "0" + sec : sec) + "+07:00";
+      var dWib = new Date(isoWib);
+      if (!isNaN(dWib.getTime())) return dWib;
+    }
+  }
+
+  // 2. Format YYYY-MM-DD tanpa jam
+  var mYmdOnly = str.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (mYmdOnly) {
+    var y = parseInt(mYmdOnly[1], 10);
+    var m = parseInt(mYmdOnly[2], 10);
+    var d = parseInt(mYmdOnly[3], 10);
+    var dYmd = new Date(y + "-" + (m < 10 ? "0" + m : m) + "-" + (d < 10 ? "0" + d : d) + "T00:00:00+07:00");
+    if (!isNaN(dYmd.getTime())) return dYmd;
+  }
+
+  // 3. Format ISO 8601 (2026-11-07T21:18:19.035Z) atau JS Date String (GMT+0700...)
+  var parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) return parsed;
+
+  return null;
+}
+
+function formatDateTimeWib(val) {
+  var d = parseToValidDate(val) || new Date();
+  return Utilities.formatDate(d, "Asia/Jakarta", "dd/MM/yyyy HH:mm:ss");
+}
+
+function formatDateOnlyWib(val) {
+  if (val === undefined || val === null || val === "") return "";
+  var str = String(val).trim();
+  if (!str || str === "-") return str;
+  var d = parseToValidDate(val);
+  if (d) {
+    return Utilities.formatDate(d, "Asia/Jakarta", "dd/MM/yyyy");
+  }
+  return str;
+}
+
+function sanitizeCellDateOrString(v) {
+  if (v === undefined || v === null) return "";
+  if (Object.prototype.toString.call(v) === "[object Date]") {
+    var h = v.getHours();
+    var m = v.getMinutes();
+    var s = v.getSeconds();
+    if (h === 0 && m === 0 && s === 0 && v.getFullYear() < 2024) {
+      return formatDateOnlyWib(v);
+    }
+    return formatDateTimeWib(v);
+  }
+  if (typeof v === "string") {
+    var trimmed = v.trim();
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(trimmed)) {
+      return formatDateTimeWib(trimmed);
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      return formatDateOnlyWib(trimmed);
+    }
+    if (trimmed.indexOf("GMT+") !== -1 || trimmed.indexOf("GMT-") !== -1 || trimmed.indexOf("Western Indonesia Time") !== -1) {
+      if (trimmed.indexOf("00:00:00") !== -1) {
+        return formatDateOnlyWib(trimmed);
+      }
+      return formatDateTimeWib(trimmed);
+    }
+    return safeCellString(v);
+  }
+  return v;
+}
+
+function safeJsonRecordString(rec) {
+  if (!rec || typeof rec !== "object") return "";
+  var copy = Object.assign({}, rec);
+  if (copy.createdAt) copy.createdAt = formatDateTimeWib(copy.createdAt);
+  if (copy.updatedAt) copy.updatedAt = formatDateTimeWib(copy.updatedAt);
+  if (copy.signedFromHpAt) copy.signedFromHpAt = formatDateTimeWib(copy.signedFromHpAt);
+  if (copy.tanggalLahir) copy.tanggalLahir = formatDateOnlyWib(copy.tanggalLahir);
+  var str = JSON.stringify(copy);
+  if (str.length <= 48000) return str;
+  if (copy.ttdPewawancaraBase64 && copy.ttdPewawancaraBase64.length > 5000) {
+    copy.ttdPewawancaraBase64 = "";
+    str = JSON.stringify(copy);
+    if (str.length <= 48000) return str;
+  }
+  if (copy.ttdOrtuBase64 && copy.ttdOrtuBase64.length > 25000) {
+    copy.ttdOrtuBase64 = "";
+    str = JSON.stringify(copy);
+  }
+  return str;
+}
+
+/**
+ * Memperbaiki dan menormalisasi format tanggal & jam di SELURUH Sheet Database tanpa terkecuali.
+ */
+function normalizeAllSheetsDateTime(ss) {
+  var targetSs = ss || getSpreadsheet();
+  var allSheets = targetSs.getSheets();
+  var updatedSheets = [];
+
+  for (var sIdx = 0; sIdx < allSheets.length; sIdx++) {
+    var sheet = allSheets[sIdx];
+    var sheetName = sheet.getName();
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    var startRow = sheetName === SHEET_OTM_NAME ? 3 : 2;
+    if (lastRow < startRow || lastCol < 1) continue;
+
+    var range = sheet.getRange(1, 1, lastRow, lastCol);
+    var values = range.getValues();
+    var headers = values[sheetName === SHEET_OTM_NAME ? 1 : 0] || [];
+    var sheetChanged = false;
+
+    for (var r = startRow - 1; r < values.length; r++) {
+      var row = values[r];
+      for (var c = 0; c < row.length; c++) {
+        var cellVal = row[c];
+        if (cellVal === undefined || cellVal === null || cellVal === "") continue;
+
+        var headerName = String(headers[c] || "").trim().toLowerCase();
+        var isDateOnlyCol =
+          headerName === "tanggal lahir" ||
+          headerName === "tanggal diterima";
+        var isDateTimeCol =
+          headerName === "timestamp" ||
+          headerName === "created at" ||
+          headerName === "updated at";
+        var isStatusPengumumanCol =
+          headerName === "status kirim pesan" ||
+          headerName === "status cek seleksi" ||
+          headerName === "status unduh skhs";
+
+        if (typeof cellVal === "string") {
+          var trimmed = cellVal.trim();
+          if (trimmed.indexOf("{") === 0) {
+            try {
+              var parsedJson = JSON.parse(trimmed);
+              var jsonModified = false;
+              if (parsedJson && typeof parsedJson === "object") {
+                if (parsedJson.createdAt && (/^\d{4}-\d{2}-\d{2}T/.test(String(parsedJson.createdAt)) || String(parsedJson.createdAt).indexOf("GMT") !== -1)) {
+                  parsedJson.createdAt = formatDateTimeWib(parsedJson.createdAt);
+                  jsonModified = true;
+                }
+                if (parsedJson.updatedAt && (/^\d{4}-\d{2}-\d{2}T/.test(String(parsedJson.updatedAt)) || String(parsedJson.updatedAt).indexOf("GMT") !== -1)) {
+                  parsedJson.updatedAt = formatDateTimeWib(parsedJson.updatedAt);
+                  jsonModified = true;
+                }
+                if (parsedJson.signedFromHpAt && (/^\d{4}-\d{2}-\d{2}T/.test(String(parsedJson.signedFromHpAt)) || String(parsedJson.signedFromHpAt).indexOf("GMT") !== -1)) {
+                  parsedJson.signedFromHpAt = formatDateTimeWib(parsedJson.signedFromHpAt);
+                  jsonModified = true;
+                }
+                if (parsedJson.tanggalLahir && (String(parsedJson.tanggalLahir).indexOf("GMT") !== -1 || /^\d{4}-\d{2}-\d{2}/.test(String(parsedJson.tanggalLahir)))) {
+                  parsedJson.tanggalLahir = formatDateOnlyWib(parsedJson.tanggalLahir);
+                  jsonModified = true;
+                }
+                if (jsonModified) {
+                  values[r][c] = safeJsonRecordString(parsedJson);
+                  sheetChanged = true;
+                }
+              }
+            } catch (e) {}
+            continue;
+          }
+
+          if (isStatusPengumumanCol && trimmed.toUpperCase().indexOf("SUDAH") === 0) {
+            var normStatus = formatStatusPengumumanCell(trimmed);
+            if (normStatus !== trimmed) {
+              values[r][c] = normStatus;
+              sheetChanged = true;
+            }
+            continue;
+          }
+
+          var isIsoDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed);
+          var isIsoDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(trimmed);
+          var isGmtDateStr = trimmed.indexOf("GMT+") !== -1 || trimmed.indexOf("GMT-") !== -1 || trimmed.indexOf("Western Indonesia Time") !== -1;
+
+          if (isDateOnlyCol && (isIsoDateTime || isIsoDateOnly || isGmtDateStr || /^\d{1,2}-\d{1,2}-\d{4}$/.test(trimmed))) {
+            var formattedD = formatDateOnlyWib(trimmed);
+            if (formattedD && formattedD !== trimmed) {
+              values[r][c] = "'" + formattedD;
+              sheetChanged = true;
+            }
+          } else if (isDateTimeCol || isIsoDateTime || isGmtDateStr) {
+            if (isGmtDateStr && trimmed.indexOf("00:00:00") !== -1 && !isDateTimeCol) {
+              var formattedBirth = formatDateOnlyWib(trimmed);
+              if (formattedBirth && formattedBirth !== trimmed) {
+                values[r][c] = "'" + formattedBirth;
+                sheetChanged = true;
+              }
+            } else {
+              var formattedDt = formatDateTimeWib(trimmed);
+              if (formattedDt && formattedDt !== trimmed) {
+                values[r][c] = "'" + formattedDt;
+                sheetChanged = true;
+              }
+            }
+          }
+        } else if (Object.prototype.toString.call(cellVal) === "[object Date]") {
+          if (isDateOnlyCol || (cellVal.getHours() === 0 && cellVal.getMinutes() === 0 && cellVal.getSeconds() === 0 && !isDateTimeCol)) {
+            values[r][c] = "'" + formatDateOnlyWib(cellVal);
+            sheetChanged = true;
+          } else {
+            values[r][c] = "'" + formatDateTimeWib(cellVal);
+            sheetChanged = true;
+          }
+        }
+      }
+    }
+
+    if (sheetChanged) {
+      range.setValues(values);
+      updatedSheets.push(sheetName);
+    }
+  }
+
+  return {
+    success: true,
+    updatedSheets: updatedSheets,
+    message: "Format tanggal dan jam pada seluruh sheet berhasil diperbaiki (dd/MM/yyyy HH:mm:ss WIB)."
+  };
+}
+
 function jsonResponse(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
@@ -424,7 +672,7 @@ function setupSheets(customHeadersMap) {
     "Key Pengaturan", "Nilai / Link / Data", "Keterangan", "Updated At"
   ]);
   if (settingSheet.getLastRow() === 1) {
-    const nowIso = new Date().toISOString();
+    const nowIso = formatDateTimeWib(new Date());
     settingSheet.appendRow([
       "DRIVE_FOLDER_LINK",
       "https://drive.google.com/drive/folders/" + DEFAULT_FOLDER_ID,
@@ -449,6 +697,61 @@ function setupSheets(customHeadersMap) {
       "Mode tampilan foto badge di Beranda (cutout / full)",
       nowIso
     ]);
+    settingSheet.appendRow([
+      "KEPALA_SEKOLAH_NAMA",
+      "ABU HARIPIN, M.Pd",
+      "Nama Lengkap & Gelar Kepala Sekolah (Acuan seluruh unduhan PDF)",
+      nowIso
+    ]);
+    settingSheet.appendRow([
+      "KEPALA_SEKOLAH_NIK",
+      "03.13.01.13",
+      "NIK (Nomor Induk Karyawan) Kepala Sekolah",
+      nowIso
+    ]);
+    settingSheet.appendRow([
+      "TANGGAL_PENGESAHAN",
+      "22 Desember 2027",
+      "Tanggal Pengesahan (Acuan cetak Cover Rapor & Dokumen Resmi)",
+      nowIso
+    ]);
+  } else {
+    // Pastikan baris KEPALA_SEKOLAH_NAMA, KEPALA_SEKOLAH_NIK, dan TANGGAL_PENGESAHAN selalu ada di Sheet Setting meskipun sheet sudah terisi sebelumnya
+    const existingSettingRows = settingSheet.getDataRange().getValues();
+    let hasKepsekNama = false;
+    let hasKepsekNik = false;
+    let hasTglPengesahan = false;
+    for (let r = 1; r < existingSettingRows.length; r++) {
+      const k = String(existingSettingRows[r][0] || "").trim();
+      if (k === "KEPALA_SEKOLAH_NAMA") hasKepsekNama = true;
+      if (k === "KEPALA_SEKOLAH_NIK") hasKepsekNik = true;
+      if (k === "TANGGAL_PENGESAHAN") hasTglPengesahan = true;
+    }
+    const nowIso = formatDateTimeWib(new Date());
+    if (!hasKepsekNama) {
+      settingSheet.appendRow([
+        "KEPALA_SEKOLAH_NAMA",
+        "ABU HARIPIN, M.Pd",
+        "Nama Lengkap & Gelar Kepala Sekolah (Acuan seluruh unduhan PDF)",
+        nowIso
+      ]);
+    }
+    if (!hasKepsekNik) {
+      settingSheet.appendRow([
+        "KEPALA_SEKOLAH_NIK",
+        "03.13.01.13",
+        "NIK (Nomor Induk Karyawan) Kepala Sekolah",
+        nowIso
+      ]);
+    }
+    if (!hasTglPengesahan) {
+      settingSheet.appendRow([
+        "TANGGAL_PENGESAHAN",
+        "22 Desember 2027",
+        "Tanggal Pengesahan (Acuan cetak Cover Rapor & Dokumen Resmi)",
+        nowIso
+      ]);
+    }
   }
 
   // 2. Sheet Users
@@ -609,6 +912,10 @@ function setupSheets(customHeadersMap) {
     }
   } catch (migErr) {}
 
+  try {
+    normalizeAllSheetsDateTime(ss);
+  } catch (normErr) {}
+
   return {
     success: true,
     spreadsheetId: ss.getId(),
@@ -632,7 +939,10 @@ function getSettingsFromSheet() {
     logoDriveUrl: "",
     heroPhotoUrl: "",
     heroDriveUrl: "",
-    heroCropMode: "cutout"
+    heroCropMode: "cutout",
+    kepalaSekolahNama: "ABU HARIPIN, M.Pd",
+    kepalaSekolahNik: "03.13.01.13",
+    tanggalPengesahan: "22 Desember 2027"
   };
   if (!sheet || sheet.getLastRow() < 2) return settings;
   const rows = sheet.getDataRange().getValues();
@@ -645,6 +955,9 @@ function getSettingsFromSheet() {
     if (key === "HERO_PHOTO_URL") settings.heroPhotoUrl = val;
     if (key === "HERO_DRIVE_LINK") settings.heroDriveUrl = val;
     if (key === "HERO_CROP_MODE" && val) settings.heroCropMode = val;
+    if (key === "KEPALA_SEKOLAH_NAMA" && val.trim()) settings.kepalaSekolahNama = val.trim();
+    if (key === "KEPALA_SEKOLAH_NIK" && val.trim()) settings.kepalaSekolahNik = val.trim();
+    if (key === "TANGGAL_PENGESAHAN" && val.trim()) settings.tanggalPengesahan = val.trim();
   }
   return settings;
 }
@@ -654,7 +967,7 @@ function saveSettingsToSheet(payload) {
   const ss = getSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_SETTING);
   const settings = payload.settings || payload;
-  const nowIso = new Date().toISOString();
+  const nowIso = formatDateTimeWib(new Date());
 
   const currentSettings = getSettingsFromSheet();
   const targetFolderUrl = settings.driveFolderUrl || currentSettings.driveFolderUrl || ("https://drive.google.com/drive/folders/" + DEFAULT_FOLDER_ID);
@@ -730,6 +1043,33 @@ function saveSettingsToSheet(payload) {
     ], 2);
   }
 
+  if (settings.kepalaSekolahNama !== undefined) {
+    upsertRowByKey(sheet, 0, "KEPALA_SEKOLAH_NAMA", [
+      "KEPALA_SEKOLAH_NAMA",
+      safeCellString(settings.kepalaSekolahNama),
+      "Nama Lengkap & Gelar Kepala Sekolah (Acuan seluruh unduhan PDF)",
+      nowIso
+    ], 2);
+  }
+
+  if (settings.kepalaSekolahNik !== undefined) {
+    upsertRowByKey(sheet, 0, "KEPALA_SEKOLAH_NIK", [
+      "KEPALA_SEKOLAH_NIK",
+      safeCellString(settings.kepalaSekolahNik),
+      "NIK (Nomor Induk Karyawan) Kepala Sekolah",
+      nowIso
+    ], 2);
+  }
+
+  if (settings.tanggalPengesahan !== undefined) {
+    upsertRowByKey(sheet, 0, "TANGGAL_PENGESAHAN", [
+      "TANGGAL_PENGESAHAN",
+      safeCellString(settings.tanggalPengesahan),
+      "Tanggal Pengesahan (Acuan cetak Cover Rapor & Dokumen Resmi)",
+      nowIso
+    ], 2);
+  }
+
   return {
     success: true,
     settings: getSettingsFromSheet(),
@@ -750,6 +1090,7 @@ function doGet(e) {
 
       const ss = getSpreadsheet();
       if (action === "ping") {
+        try { normalizeAllSheetsDateTime(ss); } catch (e) {}
         result.success = true;
         result.spreadsheetId = ss.getId();
         result.spreadsheetName = ss.getName();
@@ -760,10 +1101,14 @@ function doGet(e) {
       } else if (action === "setupSheets" || action === "syncHeaders") {
         clearAppCache();
         result = setupSheets();
+      } else if (action === "normalizeDates") {
+        clearAppCache();
+        result = normalizeAllSheetsDateTime(ss);
       } else if (action === "clearCache") {
         clearAppCache();
+        try { normalizeAllSheetsDateTime(ss); } catch (e) {}
         result.success = true;
-        result.message = "Cache Google Apps Script berhasil dibersihkan!";
+        result.message = "Cache Google Apps Script berhasil dibersihkan & format tanggal seluruh sheet dinormalisasi!";
       } else if (action === "getSettings") {
         const cached = isForceOrNoCache ? null : getAppCache("SETTINGS");
         if (cached) {
@@ -837,6 +1182,8 @@ function doPost(e) {
 
     if (action === "setupSheets" || action === "syncHeaders") {
       result = setupSheets(postData.headers);
+    } else if (action === "normalizeDates") {
+      result = normalizeAllSheetsDateTime(getSpreadsheet());
     } else if (action === "saveSettings") {
       result = saveSettingsToSheet(postData);
     } else if (action === "uploadAssetToDrive") {
@@ -902,7 +1249,7 @@ function upsertRowByKey(sheet, keyColIndex, keyValue, rowValues, startRow) {
   const minRow = startRow || 2;
   const lastRow = sheet.getLastRow();
   const safeValues = rowValues.map(function(v) {
-    return typeof v === "string" ? safeCellString(v) : (v === undefined || v === null ? "" : v);
+    return sanitizeCellDateOrString(v);
   });
   if (lastRow >= minRow) {
     const data = sheet.getRange(minRow, 1, lastRow - minRow + 1, sheet.getLastColumn()).getValues();
@@ -955,7 +1302,7 @@ function saveUserAndStudentToSheet(payload) {
       user.emailOrangTua || "",
       user.role || "siswa",
       user.jabatan || "",
-      user.createdAt || new Date().toISOString()
+      formatDateTimeWib(user.createdAt)
     ], 2);
   }
 
@@ -978,7 +1325,7 @@ function buildFullSiswaRow(siswa) {
     siswa.nisn || "",
     siswa.jenisKelamin || "",
     siswa.tempatLahir || "",
-    siswa.tanggalLahir || "",
+    formatDateOnlyWib(siswa.tanggalLahir),
     siswa.agama || "Islam",
     siswa.asalSekolah || "",
     siswa.alamat || "",
@@ -1035,8 +1382,8 @@ function buildFullSiswaRow(siswa) {
     siswa.alamatWali || "-",
     siswa.noHpWali || "-",
     siswa.statusHubunganWali || "-",
-    JSON.stringify(siswa),
-    new Date().toISOString()
+    safeJsonRecordString(siswa),
+    formatDateTimeWib(siswa.updatedAt || siswa.createdAt)
   ];
 }
 
@@ -1065,7 +1412,7 @@ function mapRowToSiswaObject(row) {
     nisn: String(row[3] !== undefined && row[3] !== "" ? row[3] : (baseObj.nisn || "")).trim(),
     jenisKelamin: String(row[4] || baseObj.jenisKelamin || "Laki-laki"),
     tempatLahir: String(row[5] || baseObj.tempatLahir || ""),
-    tanggalLahir: String(row[6] || baseObj.tanggalLahir || ""),
+    tanggalLahir: formatDateOnlyWib(row[6] || baseObj.tanggalLahir || ""),
     agama: String(row[7] || baseObj.agama || "Islam"),
     asalSekolah: String(row[8] || baseObj.asalSekolah || "").trim(),
     alamat: String(row[9] || baseObj.alamat || ""),
@@ -1121,7 +1468,9 @@ function mapRowToSiswaObject(row) {
     penghasilanWali: String(row[59] || "-"),
     alamatWali: String(row[60] || "-"),
     noHpWali: String(row[61] || "-"),
-    statusHubunganWali: String(row[62] || "-")
+    statusHubunganWali: String(row[62] || "-"),
+    createdAt: formatDateTimeWib(baseObj.createdAt || row[64]),
+    updatedAt: formatDateTimeWib(row[64] || baseObj.updatedAt)
   });
 }
 
@@ -1170,7 +1519,7 @@ function upsertSiswaToSheet(siswa) {
       siswa.namaAyah || "",
       siswa.namaIbu || "",
       siswa.nomorHandphone || "",
-      new Date().toISOString()
+      formatDateTimeWib(siswa.updatedAt || siswa.createdAt)
     ];
     for (let k = 10; k <= 44; k++) newOtmRow.push("");
     otmSheet.appendRow(newOtmRow);
@@ -1194,7 +1543,7 @@ function buildDataIndukRow(item, index) {
     item.namaPanggilan || "-",
     item.jenisKelamin || "-",
     item.tempatLahir || "-",
-    item.tanggalLahir || "-",
+    formatDateOnlyWib(item.tanggalLahir) || "-",
     item.agama || "Islam",
     item.kewarganegaraan || "Indonesia",
     item.anakNomorKe !== undefined ? item.anakNomorKe : "-",
@@ -1254,9 +1603,9 @@ function buildDataIndukRow(item, index) {
     item.statusHubunganWali || "-",
     item.statusKelulusan || "LULUS",
     item.tahunPelajaran || "2027/2028",
-    item.tanggalDiterima || Utilities.formatDate(new Date(), "Asia/Jakarta", "dd-MM-yyyy"),
+    formatDateOnlyWib(item.tanggalDiterima || new Date()),
     item.catatanKhusus || "-",
-    item.updatedAt || new Date().toISOString()
+    formatDateTimeWib(item.updatedAt)
   ];
 }
 
@@ -1305,7 +1654,7 @@ function updateStudentNisInSheet(noPendaftaran, nis) {
     if (String(data[i][4]).trim().toUpperCase() === String(noPendaftaran).trim().toUpperCase()) {
       const targetRow = 2 + i;
       sheet.getRange(targetRow, 2).setValue(String(nis).trim()); // Kolom 2: NIS / NISS
-      sheet.getRange(targetRow, sheet.getLastColumn()).setValue(new Date().toISOString()); // Kolom Terakhir: Updated At
+      sheet.getRange(targetRow, sheet.getLastColumn()).setValue(formatDateTimeWib(new Date())); // Kolom Terakhir: Updated At
       return {
         success: true,
         message: "NIS " + nis + " untuk siswa " + data[i][5] + " (" + noPendaftaran + ") berhasil disimpan di Sheet 'Data Induk Sekolah'!"
@@ -1348,7 +1697,7 @@ function getDataIndukFromSheet() {
         namaPanggilan: String(r[6] || ""),
         jenisKelamin: String(r[7] || "Laki-laki"),
         tempatLahir: String(r[8] || ""),
-        tanggalLahir: String(r[9] || ""),
+        tanggalLahir: formatDateOnlyWib(r[9] || ""),
         agama: String(r[10] || "Islam"),
         kewarganegaraan: String(r[11] || "Indonesia"),
         anakNomorKe: r[12] || 1,
@@ -1409,9 +1758,9 @@ function getDataIndukFromSheet() {
         statusHubunganWali: String(r[66] || "-"),
         statusKelulusan: String(r[67] || "LULUS"),
         tahunPelajaran: String(r[68] || "2027/2028"),
-        tanggalDiterima: String(r[69] || ""),
+        tanggalDiterima: formatDateOnlyWib(r[69] || ""),
         catatanKhusus: String(r[70] || "-"),
-        updatedAt: String(r[71] || "")
+        updatedAt: r[71] ? formatDateTimeWib(r[71]) : ""
       });
     }
   }
@@ -1436,7 +1785,7 @@ function upsertOtmAnswersToSheet(payload) {
     siswa.namaAyah || "",
     siswa.namaIbu || "",
     siswa.nomorHandphone || "",
-    new Date().toISOString()
+    formatDateTimeWib(payload.updatedAt || payload.timestamp)
   ];
 
   for (let idx = 10; idx <= 44; idx++) {
@@ -1462,13 +1811,13 @@ function upsertWawancaraSiswaToSheet(data) {
   }
 
   upsertRowByKey(sheet, 1, data.noPendaftaran, [
-    new Date().toISOString(),
+    formatDateTimeWib(data.updatedAt || data.createdAt),
     data.noPendaftaran || "",
     data.namaLengkap || "",
     data.asalSekolah || "",
     data.motivasiMasuk || "",
     data.targetHafalan || "",
-    JSON.stringify(data)
+    safeJsonRecordString(data)
   ], 2);
 
   return { success: true, message: "Data wawancara siswa berhasil disimpan ke Spreadsheet." };
@@ -1506,7 +1855,7 @@ function updateStatusPengumumanInSheet(payload) {
 
   const lastRow = lulusSheet.getLastRow();
   const data = lulusSheet.getRange(2, 1, lastRow - 1, Math.max(lulusSheet.getLastColumn(), 13)).getValues();
-  const nowIso = new Date().toISOString();
+  const nowIso = formatDateTimeWib(new Date());
   let updatedCount = 0;
 
   // 1. Jika pembaruan untuk 1 siswa spesifik (noPendaftaran)
@@ -1586,7 +1935,7 @@ function saveDraftOrTtdOrtu(payload) {
   const statusStr = record.status === "selesai" ? "selesai" : (record.isTtdOrtuSigned ? "ttd_ortu_tersimpan" : "draft_menunggu_ttd_ortu");
 
   upsertRowByKey(sheet, 1, idSiswa, [
-    new Date().toISOString(),
+    formatDateTimeWib(record.updatedAt || record.createdAt),
     idSiswa,
     record.namaSiswa || "",
     record.namaPanggilan || "",
@@ -1595,7 +1944,7 @@ function saveDraftOrTtdOrtu(payload) {
     record.pdfUrl || "",
     statusStr,
     record.isTtdOrtuSigned ? "YA" : "BELUM",
-    JSON.stringify(record)
+    safeJsonRecordString(record)
   ], 2);
 
   return {
@@ -1627,7 +1976,7 @@ function syncAllLocalToSheet(payload) {
         u.emailOrangTua || "",
         u.role || "siswa",
         u.jabatan || "",
-        u.createdAt || new Date().toISOString()
+        formatDateTimeWib(u.createdAt)
       ], 2);
     });
   }
@@ -1662,7 +2011,7 @@ function syncAllLocalToSheet(payload) {
       const rec = payload.hasilOrtuMap[noPend];
       if (rec) {
         upsertRowByKey(hwSheet, 1, noPend, [
-          rec.createdAt || new Date().toISOString(),
+          formatDateTimeWib(rec.createdAt || rec.updatedAt),
           noPend,
           rec.namaSiswa || "",
           rec.namaPanggilan || "",
@@ -1671,7 +2020,7 @@ function syncAllLocalToSheet(payload) {
           rec.pdfUrl || "",
           rec.status || "selesai",
           rec.isTtdOrtuSigned ? "YA" : "BELUM",
-          JSON.stringify(rec)
+          safeJsonRecordString(rec)
         ], 2);
       }
     });
@@ -1681,7 +2030,7 @@ function syncAllLocalToSheet(payload) {
     const obsSheet = ss.getSheetByName(SHEET_SISWA_OBS);
     payload.observasiList.forEach(function(obs) {
       upsertRowByKey(obsSheet, 1, obs.noPendaftaran, [
-        obs.createdAt || new Date().toISOString(),
+        formatDateTimeWib(obs.createdAt),
         obs.noPendaftaran || "",
         obs.namaSiswa || "",
         obs.namaPenguji || "",
@@ -1699,7 +2048,7 @@ function syncAllLocalToSheet(payload) {
         obs.rekomendasi || "Diterima",
         obs.catatanPenguji || "",
         obs.pdfUrl || "",
-        JSON.stringify(obs)
+        safeJsonRecordString(obs)
       ], 2);
     });
   }
@@ -1743,7 +2092,7 @@ function syncAllLocalToSheet(payload) {
         kl.skorAkhir || 0,
         kl.pesanPengumuman || "",
         kl.jadwalDaftarUlang || "-",
-        new Date().toISOString(),
+        formatDateTimeWib(kl.updatedAt),
         statusKirim,
         statusCek,
         statusUnduh
@@ -1754,6 +2103,10 @@ function syncAllLocalToSheet(payload) {
   if (Array.isArray(payload.pembiayaanList) && payload.pembiayaanList.length > 0) {
     savePembiayaanListToSheet({ pembiayaanList: payload.pembiayaanList });
   }
+
+  try {
+    normalizeAllSheetsDateTime(ss);
+  } catch (normErr) {}
 
   return {
     success: true,
@@ -1894,7 +2247,7 @@ function getAllDatabaseData() {
           emailOrangTua: String(rows[i][6] || ""),
           role: String(rows[i][7] || "siswa"),
           jabatan: String(rows[i][8] || ""),
-          createdAt: String(rows[i][9] || "")
+          createdAt: rows[i][9] ? formatDateTimeWib(rows[i][9]) : ""
         });
       }
     }
@@ -1944,9 +2297,10 @@ function getAllDatabaseData() {
     for (let i = 1; i < rows.length; i++) {
       let noPend = String(rows[i][1] || "").trim();
       const jsonStr = rows[i][9];
+      let parsed = null;
       if (jsonStr) {
         try {
-          let parsed = JSON.parse(jsonStr);
+          parsed = JSON.parse(jsonStr);
           if (parsed && parsed.data && typeof parsed.data === "object") {
             parsed = parsed.data;
           } else if (parsed && parsed.record && typeof parsed.record === "object") {
@@ -1962,13 +2316,35 @@ function getAllDatabaseData() {
                 parsed.catatanKhusus || "-",
                 parsed.namaPewawancara || ""
               ]]);
-              hwSheet.getRange(i + 1, 10).setValue(JSON.stringify(parsed));
+              hwSheet.getRange(i + 1, 10).setValue(safeJsonRecordString(parsed));
             }
           }
-          if (noPend && parsed) {
-            result.hasilOrtuMap[noPend] = parsed;
-          }
-        } catch (e) {}
+        } catch (e) {
+          parsed = null;
+        }
+      }
+      if (!parsed && noPend) {
+        parsed = {
+          id: "HO-" + i,
+          idSiswa: noPend,
+          noPendaftaran: noPend,
+          namaSiswa: String(rows[i][2] || "").trim(),
+          namaPanggilan: String(rows[i][3] || "").trim(),
+          catatanKhusus: String(rows[i][4] || "-").trim(),
+          namaPewawancara: String(rows[i][5] || "").trim(),
+          pdfUrl: String(rows[i][6] || "").trim(),
+          status: String(rows[i][7] || "selesai").trim(),
+          isTtdOrtuSigned: String(rows[i][8] || "").trim().toUpperCase() === "YA",
+          jsonAnswers: []
+        };
+      }
+      if (noPend && parsed) {
+        var rowTs = rows[i][0] ? formatDateTimeWib(rows[i][0]) : formatDateTimeWib(parsed.createdAt || parsed.updatedAt);
+        parsed.createdAt = parsed.createdAt ? formatDateTimeWib(parsed.createdAt) : rowTs;
+        parsed.updatedAt = parsed.updatedAt ? formatDateTimeWib(parsed.updatedAt) : rowTs;
+        if (rows[i][6] && !parsed.pdfUrl) parsed.pdfUrl = String(rows[i][6]).trim();
+        if (rows[i][7] && String(rows[i][7]).trim() === "selesai") parsed.status = "selesai";
+        result.hasilOrtuMap[noPend] = parsed;
       }
     }
   }
@@ -2011,6 +2387,7 @@ function getAllDatabaseData() {
           pdfUrl: String(rows[i][17] || "").trim()
         };
       }
+      obsObj.createdAt = formatDateTimeWib(rows[i][0] || obsObj.createdAt);
       result.observasiList.push(obsObj);
     }
   }
@@ -2024,7 +2401,11 @@ function getAllDatabaseData() {
       const jsonStr = rows[i][6];
       if (jsonStr) {
         try {
-          result.wawancaraSiswaList.push(JSON.parse(jsonStr));
+          var parsedWsObj = JSON.parse(jsonStr);
+          if (parsedWsObj) {
+            parsedWsObj.updatedAt = formatDateTimeWib(rows[i][0] || parsedWsObj.updatedAt);
+            result.wawancaraSiswaList.push(parsedWsObj);
+          }
         } catch (e) {}
       }
     }
@@ -2045,7 +2426,7 @@ function getAllDatabaseData() {
           skorAkhir: Number(rows[i][6] || 0),
           pesanPengumuman: String(rows[i][7] || ""),
           jadwalDaftarUlang: String(rows[i][8] || "-"),
-          updatedAt: String(rows[i][9] || ""),
+          updatedAt: rows[i][9] ? formatDateTimeWib(rows[i][9]) : "",
           statusKirimPesan: String(rows[i][10] || "BELUM").trim() || "BELUM",
           statusCekSeleksi: String(rows[i][11] || "BELUM").trim() || "BELUM",
           statusUnduhSkhs: String(rows[i][12] || "BELUM").trim() || "BELUM"
@@ -2172,11 +2553,13 @@ function processForm(formObject) {
     ttdPewawancaraBase64: formObject.ttdPewawancaraBase64 || "",
     pdfUrl: pdfUrl,
     status: "selesai",
-    isTtdOrtuSigned: Boolean(formObject.ttdOrtuBase64)
+    isTtdOrtuSigned: Boolean(formObject.ttdOrtuBase64),
+    createdAt: formatDateTimeWib(formObject.createdAt || new Date()),
+    updatedAt: formatDateTimeWib(new Date())
   };
 
   upsertRowByKey(targetSheet, 1, formObject.idSiswa, [
-    new Date(),
+    formatDateTimeWib(formObject.createdAt || new Date()),
     formObject.idSiswa,
     formObject.namaSiswa,
     formObject.namaPanggilan,
@@ -2185,7 +2568,7 @@ function processForm(formObject) {
     pdfUrl,
     "selesai",
     formObject.ttdOrtuBase64 ? "YA" : "BELUM",
-    JSON.stringify(recordData)
+    safeJsonRecordString(recordData)
   ], 2);
 
   return {
@@ -2275,7 +2658,7 @@ function processObservasiSiswa(data) {
   const sheet = ss.getSheetByName(SHEET_SISWA_OBS);
 
   upsertRowByKey(sheet, 1, data.noPendaftaran, [
-    new Date(),
+    formatDateTimeWib(data.createdAt || new Date()),
     data.noPendaftaran || "",
     data.namaSiswa || "",
     data.namaPenguji || "",
@@ -2293,7 +2676,7 @@ function processObservasiSiswa(data) {
     data.rekomendasi || "Diterima",
     data.catatanPenguji || "",
     data.pdfUrl || "",
-    JSON.stringify(data)
+    safeJsonRecordString(data)
   ], 2);
 
   const lulusSheet = ss.getSheetByName(SHEET_KELULUSAN);
@@ -2338,7 +2721,7 @@ function processObservasiSiswa(data) {
     data.rataRata || 0,
     pesan,
     jadwalDaftarUlangVal,
-    new Date().toISOString(),
+    formatDateTimeWib(new Date()),
     existingKirim,
     existingCek,
     existingUnduh

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="108" viewBox="0 0 160 108" fill="none">
+  <rect width="160" height="108" rx="10" fill="#FFFFFF"/>
+  <!-- Subtle ground surface line -->
+  <line x1="22" y1="88" x2="138" y2="88" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>
+  <!-- Square resting flat on base -->
+  <rect x="49" y="24" width="62" height="62" rx="2" fill="#F8FAFC" stroke="#0F172A" stroke-width="3"/>
+</svg>

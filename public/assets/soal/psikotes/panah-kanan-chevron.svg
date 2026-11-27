@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="104" viewBox="0 0 160 104" fill="none">
+  <rect width="160" height="104" rx="10" fill="#FFFFFF"/>
+  <!-- Triple-chevron arrow pointing RIGHT -->
+  <g fill="#0F172A">
+    <path d="M36 37 H48 L60 52 L48 67 H36 L48 52 Z"/>
+    <path d="M56 37 H68 L80 52 L68 67 H56 L68 52 Z"/>
+    <path d="M76 37 H94 V24 L126 52 L94 80 V67 H76 L88 52 Z"/>
+  </g>
+</svg>

@@ -18,6 +18,7 @@ import {
   calculatePembiayaanTotals 
 } from './pembiayaanData';
 import { DEFAULT_SPREADSHEET_ID, DEFAULT_GAS_WEB_APP_URL, DEFAULT_DRIVE_FOLDER_URL } from './gasCodeSnippet';
+import { extractTesPotensiSummary } from '../utils/tesPotensiSummary';
 
 export interface AppSettingsConfig {
   driveFolderUrl: string;
@@ -26,6 +27,9 @@ export interface AppSettingsConfig {
   heroPhotoUrl: string;
   heroDriveUrl?: string;
   heroCropMode: 'cutout' | 'full';
+  kepalaSekolahNama: string;
+  kepalaSekolahNik: string;
+  tanggalPengesahan: string;
   isCloudSynced?: boolean;
   updatedAt?: string;
 }
@@ -192,35 +196,141 @@ export const KELULUSAN_HEADERS: string[] = [
   "Status Unduh SKHS"
 ];
 
-export function formatStatusPengumumanForSheet(isDone: boolean, timestampOrText?: string): string {
-  if (!isDone) return 'BELUM';
-  if (!timestampOrText) {
-    const nowStr = new Date().toLocaleString('id-ID', {
+/**
+ * Mengurai berbagai format tanggal/waktu (dd/MM/yyyy HH:mm:ss, dd/MM/yyyy, dd-MM-yyyy, yyyy-MM-dd, ISO 8601, atau JS Date string)
+ * menjadi objek Date yang valid.
+ */
+export function parseAnyDateObject(val?: unknown): Date | null {
+  if (val === undefined || val === null || val === '') return null;
+  if (val instanceof Date) {
+    return isNaN(val.getTime()) ? null : val;
+  }
+  const str = String(val).trim();
+  if (!str || str === '-') return null;
+
+  // 1. Format Indonesia dd/MM/yyyy [HH:mm[:ss]] atau dd-MM-yyyy [HH:mm[:ss]]
+  const mId = str.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?:\s+(\d{1,2})[:.](\d{1,2})(?:[:.](\d{1,2}))?)?/);
+  if (mId) {
+    const day = parseInt(mId[1], 10);
+    const month = parseInt(mId[2], 10) - 1;
+    const year = parseInt(mId[3], 10);
+    const hour = mId[4] !== undefined ? parseInt(mId[4], 10) : 0;
+    const min = mId[5] !== undefined ? parseInt(mId[5], 10) : 0;
+    const sec = mId[6] !== undefined ? parseInt(mId[6], 10) : 0;
+    const d = new Date(year, month, day, hour, min, sec);
+    if (!isNaN(d.getTime())) return d;
+  }
+
+  // 2. Format HTML Date yyyy-MM-dd (tanpa waktu)
+  const mIsoDate = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (mIsoDate) {
+    const d = new Date(parseInt(mIsoDate[1], 10), parseInt(mIsoDate[2], 10) - 1, parseInt(mIsoDate[3], 10));
+    if (!isNaN(d.getTime())) return d;
+  }
+
+  // 3. Fallback ke Date.parse standar (ISO 8601 2026-...T...Z atau GMT+0700)
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) return parsed;
+  return null;
+}
+
+export function parseAnyDateToMs(val?: unknown): number {
+  const d = parseAnyDateObject(val);
+  return d ? d.getTime() : 0;
+}
+
+/**
+ * Memformat tanggal & jam menjadi format resmi Database Indonesia (WIB): "dd/MM/yyyy HH:mm:ss"
+ * Contoh: "17/10/2026 09:08:49"
+ */
+export function formatDateTimeWib(val?: unknown): string {
+  const d = (val !== undefined && val !== null && val !== '') ? parseAnyDateObject(val) : new Date();
+  const target = d || new Date();
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Jakarta',
       day: '2-digit',
       month: '2-digit',
       year: 'numeric',
       hour: '2-digit',
-      minute: '2-digit'
-    });
-    return `SUDAH (${nowStr} WIB)`;
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false
+    }).formatToParts(target);
+    const map: Record<string, string> = {};
+    parts.forEach((p) => { map[p.type] = p.value; });
+    const hh = map.hour === '24' ? '00' : (map.hour || '00');
+    return `${map.day || '01'}/${map.month || '01'}/${map.year || '2026'} ${hh}:${map.minute || '00'}:${map.second || '00'}`;
+  } catch {
+    const pad = (n: number) => (n < 10 ? '0' + n : String(n));
+    return `${pad(target.getDate())}/${pad(target.getMonth() + 1)}/${target.getFullYear()} ${pad(target.getHours())}:${pad(target.getMinutes())}:${pad(target.getSeconds())}`;
+  }
+}
+
+/**
+ * Memformat tanggal saja menjadi format resmi Database Indonesia: "dd/MM/yyyy"
+ * Contoh: "08/03/2015"
+ */
+export function formatDateOnlyWib(val?: unknown): string {
+  if (val === undefined || val === null || val === '') return '';
+  const str = String(val).trim();
+  if (!str || str === '-') return str;
+  const d = parseAnyDateObject(val);
+  if (!d) return str;
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Jakarta',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric'
+    }).formatToParts(d);
+    const map: Record<string, string> = {};
+    parts.forEach((p) => { map[p.type] = p.value; });
+    return `${map.day || '01'}/${map.month || '01'}/${map.year || '2026'}`;
+  } catch {
+    const pad = (n: number) => (n < 10 ? '0' + n : String(n));
+    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+  }
+}
+
+/**
+ * Mengonversi format tanggal database ("dd/MM/yyyy" atau lainnya) ke format value `<input type="date">` ("yyyy-MM-dd").
+ */
+export function toHtmlDateInputValue(val?: unknown): string {
+  if (val === undefined || val === null || val === '') return '';
+  const str = String(val).trim();
+  if (!str || str === '-') return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const mId = str.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/);
+  if (mId) {
+    const dd = mId[1].padStart(2, '0');
+    const mm = mId[2].padStart(2, '0');
+    const yyyy = mId[3];
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  const d = parseAnyDateObject(str);
+  if (!d) return '';
+  const pad = (n: number) => (n < 10 ? '0' + n : String(n));
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export function formatStatusPengumumanForSheet(isDone: boolean, timestampOrText?: string): string {
+  if (!isDone) return 'BELUM';
+  if (!timestampOrText) {
+    const fullWib = formatDateTimeWib();
+    const shortWib = fullWib.substring(0, 16); // dd/MM/yyyy HH:mm
+    return `SUDAH (${shortWib} WIB)`;
   }
   const trimmed = String(timestampOrText).trim();
   if (!trimmed || trimmed.toUpperCase() === 'BELUM' || trimmed === '-') return 'BELUM';
-  if (trimmed.toUpperCase().startsWith('SUDAH')) return trimmed;
-  try {
-    const d = new Date(trimmed);
-    if (!isNaN(d.getTime())) {
-      const formatted = d.toLocaleString('id-ID', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit'
-      });
-      return `SUDAH (${formatted} WIB)`;
-    }
-  } catch {
-    // ignore
+  if (trimmed.toUpperCase().startsWith('SUDAH')) {
+    return trimmed.replace(/(\d{2}\/\d{2}\/\d{4})[,\s]+(\d{1,2})\.(\d{2})(?:\.(\d{2}))?/g, '$1 $2:$3');
+  }
+  const d = parseAnyDateObject(trimmed);
+  if (d) {
+    const fullWib = formatDateTimeWib(d);
+    const shortWib = fullWib.substring(0, 16);
+    return `SUDAH (${shortWib} WIB)`;
   }
   return `SUDAH (${trimmed})`;
 }
@@ -597,7 +707,7 @@ export function convertDataSiswaToDataInduk(siswa: DataSiswa, nis = '', noUrut?:
     namaPanggilan: siswa.namaPanggilan || (siswa.namaLengkap ? siswa.namaLengkap.split(' ')[0] : ''),
     jenisKelamin: siswa.jenisKelamin || 'Laki-laki',
     tempatLahir: siswa.tempatLahir || '',
-    tanggalLahir: siswa.tanggalLahir || '',
+    tanggalLahir: formatDateOnlyWib(siswa.tanggalLahir) || siswa.tanggalLahir || '',
     agama: siswa.agama || 'Islam',
     kewarganegaraan: siswa.kewarganegaraan || 'Indonesia',
     anakNomorKe: siswa.anakNomorKe !== undefined ? siswa.anakNomorKe : (siswa.anakKe || 1),
@@ -630,6 +740,7 @@ export function convertDataSiswaToDataInduk(siswa: DataSiswa, nis = '', noUrut?:
     namaAyah: siswa.namaAyah || '',
     tempatTanggalLahirAyah: siswa.tempatTanggalLahirAyah || '',
     agamaAyah: siswa.agamaAyah || 'Islam',
+    kewarganegaraanAyah: siswa.kewarganegaraanAyah || 'Indonesia',
     pendidikanAyah: siswa.pendidikanAyah || '',
     pekerjaanAyah: siswa.pekerjaanAyah || '',
     penghasilanAyah: siswa.penghasilanAyah || '',
@@ -640,6 +751,7 @@ export function convertDataSiswaToDataInduk(siswa: DataSiswa, nis = '', noUrut?:
     namaIbu: siswa.namaIbu || '',
     tempatTanggalLahirIbu: siswa.tempatTanggalLahirIbu || '',
     agamaIbu: siswa.agamaIbu || 'Islam',
+    kewarganegaraanIbu: siswa.kewarganegaraanIbu || 'Indonesia',
     pendidikanIbu: siswa.pendidikanIbu || '',
     pekerjaanIbu: siswa.pekerjaanIbu || '',
     penghasilanIbu: siswa.penghasilanIbu || '',
@@ -650,17 +762,19 @@ export function convertDataSiswaToDataInduk(siswa: DataSiswa, nis = '', noUrut?:
     namaWali: siswa.namaWali || '-',
     tempatTanggalLahirWali: siswa.tempatTanggalLahirWali || '-',
     agamaWali: siswa.agamaWali || '-',
+    kewarganegaraanWali: siswa.kewarganegaraanWali || '-',
     pendidikanWali: siswa.pendidikanWali || '-',
     pekerjaanWali: siswa.pekerjaanWali || '-',
     penghasilanWali: siswa.penghasilanWali || '-',
     alamatWali: siswa.alamatWali || '-',
     noHpWali: siswa.noHpWali || '-',
+    emailWali: siswa.emailWali || '-',
     statusHubunganWali: siswa.statusHubunganWali || '-',
     statusKelulusan: 'LULUS',
     tahunPelajaran: '2027/2028',
-    tanggalDiterima: new Date().toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+    tanggalDiterima: formatDateOnlyWib(new Date()),
     catatanKhusus: '-',
-    updatedAt: new Date().toISOString()
+    updatedAt: formatDateTimeWib()
   };
 }
 
@@ -845,11 +959,17 @@ function unwrapHasilOrtuRecord(rawObj: any, fallbackKey?: string): HasilObservas
 
   let resolvedTanggal = inner.tanggalWawancara || '';
   if (!resolvedTanggal && (inner.createdAt || inner.updatedAt)) {
-    const d = new Date(inner.createdAt || inner.updatedAt);
-    if (!isNaN(d.getTime())) {
+    const d = parseAnyDateObject(inner.createdAt || inner.updatedAt);
+    if (d) {
       resolvedTanggal = d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
     }
   }
+
+  const normalizedCreatedAt = inner.createdAt ? formatDateTimeWib(inner.createdAt) : undefined;
+  const normalizedUpdatedAt = inner.updatedAt ? formatDateTimeWib(inner.updatedAt) : undefined;
+  const normalizedSignedAt = hasTtd
+    ? formatDateTimeWib(inner.signedFromHpAt || inner.updatedAt || inner.createdAt)
+    : undefined;
 
   return {
     ...inner,
@@ -869,7 +989,9 @@ function unwrapHasilOrtuRecord(rawObj: any, fallbackKey?: string): HasilObservas
     ttdPewawancaraBase64: cleanTtdPewawancara,
     status: finalStatus,
     isTtdOrtuSigned: hasTtd,
-    signedFromHpAt: hasTtd ? (inner.signedFromHpAt || inner.updatedAt || inner.createdAt) : undefined
+    signedFromHpAt: normalizedSignedAt,
+    createdAt: normalizedCreatedAt,
+    updatedAt: normalizedUpdatedAt
   };
 }
 
@@ -946,7 +1068,7 @@ export const gasService = {
   },
 
   setLastSyncTime(iso?: string) {
-    localStorage.setItem(LAST_SYNC_KEY, iso || new Date().toISOString());
+    localStorage.setItem(LAST_SYNC_KEY, iso ? formatDateTimeWib(iso) : formatDateTimeWib());
   },
 
   getGasUrl(): string {
@@ -991,12 +1113,19 @@ export const gasService = {
   },
 
   getAppSettings(): AppSettingsConfig {
+    const defaultNama = 'ABU HARIPIN, M.Pd';
+    const defaultNik = '03.13.01.13';
+    const defaultTglPengesahan = '22 Desember 2027';
     try {
       const raw = localStorage.getItem(APP_SETTINGS_KEY);
       const legacyHero = localStorage.getItem(LEGACY_HERO_PHOTO_KEY) || '';
       const legacyCrop = (localStorage.getItem(LEGACY_HERO_CROP_KEY) as 'cutout' | 'full') || 'cutout';
+      const savedKepsekNama = localStorage.getItem('spmb_rapor_kepsek_nama') || '';
+      const savedKepsekNik = (localStorage.getItem('spmb_rapor_kepsek_nik') || '').replace(/^NIK[\.\:\s]*/i, '').trim();
+      const savedTglPengesahan = localStorage.getItem('spmb_rapor_tanggal_pengesahan') || '';
       if (raw) {
         const parsed = JSON.parse(raw);
+        const rawNik = String(parsed.kepalaSekolahNik || savedKepsekNik || defaultNik).replace(/^NIK[\.\:\s]*/i, '').trim() || defaultNik;
         return {
           driveFolderUrl: parsed.driveFolderUrl || DEFAULT_DRIVE_FOLDER_URL,
           logoUrl: parsed.logoUrl || '/logo-smpit-pondok-duta.png',
@@ -1004,6 +1133,9 @@ export const gasService = {
           heroPhotoUrl: parsed.heroPhotoUrl !== undefined ? parsed.heroPhotoUrl : legacyHero,
           heroDriveUrl: parsed.heroDriveUrl || '',
           heroCropMode: parsed.heroCropMode || legacyCrop,
+          kepalaSekolahNama: (parsed.kepalaSekolahNama || savedKepsekNama || defaultNama).trim(),
+          kepalaSekolahNik: rawNik,
+          tanggalPengesahan: (parsed.tanggalPengesahan || savedTglPengesahan || defaultTglPengesahan).trim(),
           isCloudSynced: parsed.isCloudSynced,
           updatedAt: parsed.updatedAt
         };
@@ -1014,7 +1146,10 @@ export const gasService = {
         logoDriveUrl: '',
         heroPhotoUrl: legacyHero,
         heroDriveUrl: '',
-        heroCropMode: legacyCrop
+        heroCropMode: legacyCrop,
+        kepalaSekolahNama: savedKepsekNama || defaultNama,
+        kepalaSekolahNik: savedKepsekNik || defaultNik,
+        tanggalPengesahan: savedTglPengesahan || defaultTglPengesahan
       };
     } catch {
       return {
@@ -1023,7 +1158,10 @@ export const gasService = {
         logoDriveUrl: '',
         heroPhotoUrl: '',
         heroDriveUrl: '',
-        heroCropMode: 'cutout'
+        heroCropMode: 'cutout',
+        kepalaSekolahNama: defaultNama,
+        kepalaSekolahNik: defaultNik,
+        tanggalPengesahan: defaultTglPengesahan
       };
     }
   },
@@ -1045,12 +1183,25 @@ export const gasService = {
       ? await compressDataUrlToSafeSheetSize(rawHero, 38000, 560, false)
       : rawHero;
 
+    const cleanKepsekNama = (
+      partial.kepalaSekolahNama !== undefined ? partial.kepalaSekolahNama : current.kepalaSekolahNama
+    ).trim() || 'ABU HARIPIN, M.Pd';
+    const cleanKepsekNik = (
+      partial.kepalaSekolahNik !== undefined ? partial.kepalaSekolahNik : current.kepalaSekolahNik
+    ).replace(/^NIK[\.\:\s]*/i, '').trim() || '03.13.01.13';
+    const cleanTglPengesahan = (
+      partial.tanggalPengesahan !== undefined ? partial.tanggalPengesahan : current.tanggalPengesahan
+    ).trim() || '22 Desember 2027';
+
     const updated: AppSettingsConfig = {
       ...current,
       ...partial,
       logoUrl: safeLogo,
       heroPhotoUrl: safeHero,
-      updatedAt: new Date().toISOString()
+      kepalaSekolahNama: cleanKepsekNama,
+      kepalaSekolahNik: cleanKepsekNik,
+      tanggalPengesahan: cleanTglPengesahan,
+      updatedAt: formatDateTimeWib()
     };
 
     // Jika pengguna memasukkan link Google Drive untuk Hero Photo, sinkronkan ke heroDriveUrl
@@ -1075,6 +1226,9 @@ export const gasService = {
 
     try {
       localStorage.setItem(APP_SETTINGS_KEY, JSON.stringify(updated));
+      localStorage.setItem('spmb_rapor_kepsek_nama', updated.kepalaSekolahNama);
+      localStorage.setItem('spmb_rapor_kepsek_nik', `NIK. ${updated.kepalaSekolahNik}`);
+      localStorage.setItem('spmb_rapor_tanggal_pengesahan', updated.tanggalPengesahan);
       if (updated.heroPhotoUrl) {
         localStorage.setItem(LEGACY_HERO_PHOTO_KEY, updated.heroPhotoUrl);
       } else {
@@ -1181,14 +1335,25 @@ export const gasService = {
         // otomatis kompres (<38KB) dan unggah ke Sheet "Setting" sekarang juga!
         const needAutoPushHero = !remote.heroPhotoUrl && Boolean(localSettings.heroPhotoUrl);
         const needAutoPushLogo = !remote.logoUrl && Boolean(localSettings.logoUrl);
+        const needAutoPushKepsek =
+          (!remote.kepalaSekolahNama && Boolean(localSettings.kepalaSekolahNama)) ||
+          (!remote.kepalaSekolahNik && Boolean(localSettings.kepalaSekolahNik)) ||
+          (!remote.tanggalPengesahan && Boolean(localSettings.tanggalPengesahan));
 
-        if (needAutoPushHero || needAutoPushLogo) {
+        const resolvedKepsekNama = (remote.kepalaSekolahNama || localSettings.kepalaSekolahNama || 'ABU HARIPIN, M.Pd').trim();
+        const resolvedKepsekNik = String(remote.kepalaSekolahNik || localSettings.kepalaSekolahNik || '03.13.01.13').replace(/^NIK[\.\:\s]*/i, '').trim() || '03.13.01.13';
+        const resolvedTglPengesahan = (remote.tanggalPengesahan || localSettings.tanggalPengesahan || '22 Desember 2027').trim();
+
+        if (needAutoPushHero || needAutoPushLogo || needAutoPushKepsek) {
           const pushed = await this.saveAppSettings(
             {
               driveFolderUrl: remote.driveFolderUrl || localSettings.driveFolderUrl || DEFAULT_DRIVE_FOLDER_URL,
               logoUrl: remote.logoUrl || localSettings.logoUrl || '',
               heroPhotoUrl: remote.heroPhotoUrl || localSettings.heroPhotoUrl || '',
-              heroCropMode: (remote.heroCropMode as 'cutout' | 'full') || localSettings.heroCropMode || 'cutout'
+              heroCropMode: (remote.heroCropMode as 'cutout' | 'full') || localSettings.heroCropMode || 'cutout',
+              kepalaSekolahNama: resolvedKepsekNama,
+              kepalaSekolahNik: resolvedKepsekNik,
+              tanggalPengesahan: resolvedTglPengesahan
             },
             gasUrl
           );
@@ -1202,12 +1367,18 @@ export const gasService = {
           heroPhotoUrl: remote.heroPhotoUrl || localSettings.heroPhotoUrl || '',
           heroDriveUrl: remote.heroDriveUrl || localSettings.heroDriveUrl || '',
           heroCropMode: (remote.heroCropMode as 'cutout' | 'full') || localSettings.heroCropMode || 'cutout',
-          isCloudSynced: Boolean(remote.logoUrl || remote.heroPhotoUrl),
-          updatedAt: new Date().toISOString()
+          kepalaSekolahNama: resolvedKepsekNama,
+          kepalaSekolahNik: resolvedKepsekNik,
+          tanggalPengesahan: resolvedTglPengesahan,
+          isCloudSynced: Boolean(remote.logoUrl || remote.heroPhotoUrl || remote.kepalaSekolahNama),
+          updatedAt: formatDateTimeWib()
         };
 
         try {
           localStorage.setItem(APP_SETTINGS_KEY, JSON.stringify(merged));
+          localStorage.setItem('spmb_rapor_kepsek_nama', merged.kepalaSekolahNama);
+          localStorage.setItem('spmb_rapor_kepsek_nik', `NIK. ${merged.kepalaSekolahNik}`);
+          localStorage.setItem('spmb_rapor_tanggal_pengesahan', merged.tanggalPengesahan);
           if (merged.heroPhotoUrl) {
             localStorage.setItem(LEGACY_HERO_PHOTO_KEY, merged.heroPhotoUrl);
           }
@@ -1415,25 +1586,56 @@ export const gasService = {
     }
 
     const rawUsers = localStorage.getItem(LOCAL_USERS_KEY);
-    const allUsers: UserAccount[] = rawUsers ? JSON.parse(rawUsers) : [];
+    const allUsers: UserAccount[] = (rawUsers ? JSON.parse(rawUsers) : []).map((u: UserAccount) => ({
+      ...u,
+      createdAt: u.createdAt ? formatDateTimeWib(u.createdAt) : formatDateTimeWib()
+    }));
 
     const rawSiswa = localStorage.getItem(LOCAL_SISWA_KEY);
-    const siswaList: DataSiswa[] = rawSiswa ? JSON.parse(rawSiswa) : [];
+    const siswaList: DataSiswa[] = (rawSiswa ? JSON.parse(rawSiswa) : []).map((s: DataSiswa) => ({
+      ...s,
+      tanggalLahir: formatDateOnlyWib(s.tanggalLahir) || s.tanggalLahir || '',
+      createdAt: s.createdAt ? formatDateTimeWib(s.createdAt) : formatDateTimeWib(),
+      updatedAt: s.updatedAt ? formatDateTimeWib(s.updatedAt) : formatDateTimeWib()
+    }));
 
     const rawOtm = localStorage.getItem(LOCAL_OTM_RAW_KEY);
     const otmMap = rawOtm ? JSON.parse(rawOtm) : {};
 
     const rawHasil = localStorage.getItem(LOCAL_HASIL_ORTU_KEY);
-    const hasilOrtuMap = rawHasil ? JSON.parse(rawHasil) : {};
+    const rawHasilObj = rawHasil ? JSON.parse(rawHasil) : {};
+    const hasilOrtuMap: Record<string, any> = {};
+    Object.keys(rawHasilObj || {}).forEach((k) => {
+      const h = rawHasilObj[k];
+      if (h && typeof h === 'object') {
+        hasilOrtuMap[k] = {
+          ...h,
+          createdAt: h.createdAt ? formatDateTimeWib(h.createdAt) : formatDateTimeWib(),
+          updatedAt: h.updatedAt ? formatDateTimeWib(h.updatedAt) : formatDateTimeWib(),
+          signedFromHpAt: h.signedFromHpAt ? formatDateTimeWib(h.signedFromHpAt) : undefined
+        };
+      }
+    });
 
     const rawObs = localStorage.getItem(LOCAL_OBS_SISWA_KEY);
-    const observasiList = rawObs ? JSON.parse(rawObs) : [];
+    const observasiList = (rawObs ? JSON.parse(rawObs) : []).map((o: any) => ({
+      ...o,
+      createdAt: o.createdAt ? formatDateTimeWib(o.createdAt) : formatDateTimeWib()
+    }));
 
     const rawLulus = localStorage.getItem(LOCAL_LULUS_KEY);
-    const kelulusanList = rawLulus ? JSON.parse(rawLulus) : [];
+    const kelulusanList = (rawLulus ? JSON.parse(rawLulus) : []).map((k: any) => ({
+      ...k,
+      updatedAt: k.updatedAt ? formatDateTimeWib(k.updatedAt) : formatDateTimeWib()
+    }));
 
     const rawDataInduk = localStorage.getItem(LOCAL_DATA_INDUK_KEY);
-    const dataIndukList: DataIndukSiswa[] = rawDataInduk ? JSON.parse(rawDataInduk) : [];
+    const dataIndukList: DataIndukSiswa[] = (rawDataInduk ? JSON.parse(rawDataInduk) : []).map((d: DataIndukSiswa) => ({
+      ...d,
+      tanggalLahir: formatDateOnlyWib(d.tanggalLahir) || d.tanggalLahir || '',
+      tanggalDiterima: formatDateOnlyWib(d.tanggalDiterima) || d.tanggalDiterima || '',
+      updatedAt: d.updatedAt ? formatDateTimeWib(d.updatedAt) : formatDateTimeWib()
+    }));
 
     const pembiayaanList = this.getPembiayaanList();
     const settings = this.getAppSettings();
@@ -1517,6 +1719,14 @@ export const gasService = {
             const currentSettings = this.getAppSettings();
             const needAutoPushHero = !db.settings.heroPhotoUrl && Boolean(currentSettings.heroPhotoUrl);
             const needAutoPushLogo = !db.settings.logoUrl && Boolean(currentSettings.logoUrl);
+            const needAutoPushKepsek =
+              (!db.settings.kepalaSekolahNama && Boolean(currentSettings.kepalaSekolahNama)) ||
+              (!db.settings.kepalaSekolahNik && Boolean(currentSettings.kepalaSekolahNik)) ||
+              (!db.settings.tanggalPengesahan && Boolean(currentSettings.tanggalPengesahan));
+
+            const resolvedKepsekNama = (db.settings.kepalaSekolahNama || currentSettings.kepalaSekolahNama || 'ABU HARIPIN, M.Pd').trim();
+            const resolvedKepsekNik = String(db.settings.kepalaSekolahNik || currentSettings.kepalaSekolahNik || '03.13.01.13').replace(/^NIK[\.\:\s]*/i, '').trim() || '03.13.01.13';
+            const resolvedTglPengesahan = (db.settings.tanggalPengesahan || currentSettings.tanggalPengesahan || '22 Desember 2027').trim();
 
             const mergedSettings: AppSettingsConfig = {
               driveFolderUrl: db.settings.driveFolderUrl || currentSettings.driveFolderUrl || DEFAULT_DRIVE_FOLDER_URL,
@@ -1525,14 +1735,20 @@ export const gasService = {
               heroPhotoUrl: db.settings.heroPhotoUrl || currentSettings.heroPhotoUrl || '',
               heroDriveUrl: db.settings.heroDriveUrl || currentSettings.heroDriveUrl || '',
               heroCropMode: (db.settings.heroCropMode as 'cutout' | 'full') || currentSettings.heroCropMode || 'cutout',
+              kepalaSekolahNama: resolvedKepsekNama,
+              kepalaSekolahNik: resolvedKepsekNik,
+              tanggalPengesahan: resolvedTglPengesahan,
               isCloudSynced: Boolean(db.settings.logoUrl && db.settings.heroPhotoUrl),
-              updatedAt: new Date().toISOString()
+              updatedAt: formatDateTimeWib()
             };
 
-            if (needAutoPushHero || needAutoPushLogo) {
+            if (needAutoPushHero || needAutoPushLogo || needAutoPushKepsek) {
               await this.saveAppSettings(mergedSettings, gasUrl);
             } else {
               localStorage.setItem(APP_SETTINGS_KEY, JSON.stringify(mergedSettings));
+              localStorage.setItem('spmb_rapor_kepsek_nama', mergedSettings.kepalaSekolahNama);
+              localStorage.setItem('spmb_rapor_kepsek_nik', `NIK. ${mergedSettings.kepalaSekolahNik}`);
+              localStorage.setItem('spmb_rapor_tanggal_pengesahan', mergedSettings.tanggalPengesahan);
               if (mergedSettings.heroPhotoUrl) {
                 localStorage.setItem(LEGACY_HERO_PHOTO_KEY, mergedSettings.heroPhotoUrl);
               }
@@ -1557,6 +1773,7 @@ export const gasService = {
             sekolahAsal: String(u.sekolahAsal || '').trim(),
             nomorHp: formatPhoneNumberForWa(u.nomorHp) || String(u.nomorHp || '').trim(),
             emailOrangTua: String(u.emailOrangTua || '').trim(),
+            createdAt: u.createdAt ? formatDateTimeWib(u.createdAt) : formatDateTimeWib(),
             role: (['admin', 'guru'].includes(String(u.role || '').trim().toLowerCase())
               ? String(u.role).trim().toLowerCase()
               : 'siswa') as 'siswa' | 'guru' | 'admin'
@@ -1567,10 +1784,14 @@ export const gasService = {
             const code = (localU.kodePendaftaran || '').trim().toUpperCase();
             if (!code) return;
             const existsInRemote = normalizedUsers.some(ru => (ru.kodePendaftaran || '').trim().toUpperCase() === code);
-            const isRecent = localU.createdAt && (Date.now() - new Date(localU.createdAt).getTime() < 15 * 60 * 1000);
+            const localCreatedMs = parseAnyDateToMs(localU.createdAt);
+            const isRecent = localCreatedMs > 0 && (Date.now() - localCreatedMs < 15 * 60 * 1000);
             const isCurrentActive = activeCurrentUser && (activeCurrentUser.kodePendaftaran || '').trim().toUpperCase() === code;
             if (!existsInRemote && (isRecent || isCurrentActive)) {
-              normalizedUsers.push(localU);
+              normalizedUsers.push({
+                ...localU,
+                createdAt: localU.createdAt ? formatDateTimeWib(localU.createdAt) : formatDateTimeWib()
+              });
             }
           });
           localStorage.setItem(LOCAL_USERS_KEY, JSON.stringify(normalizedUsers));
@@ -1593,6 +1814,9 @@ export const gasService = {
               noPendaftaran: noPend,
               namaLengkap: validNama,
               namaPanggilan: String(s.namaPanggilan || (validNama ? validNama.split(' ')[0] : '')).trim(),
+              tanggalLahir: formatDateOnlyWib(s.tanggalLahir) || String(s.tanggalLahir || '').trim(),
+              createdAt: s.createdAt ? formatDateTimeWib(s.createdAt) : (matchingUser?.createdAt || formatDateTimeWib()),
+              updatedAt: s.updatedAt ? formatDateTimeWib(s.updatedAt) : undefined,
               asalSekolah: validAsal,
               namaAyah: String(s.namaAyah || matchingUser?.namaOrangTua || '').trim(),
               nomorHandphone: formatPhoneNumberForWa(s.nomorHandphone || matchingUser?.nomorHp) || String(s.nomorHandphone || matchingUser?.nomorHp || '').trim(),
@@ -1613,12 +1837,13 @@ export const gasService = {
 
             // Jika db.siswaList dari Spreadsheet sudah terisi, jangan pernah membuat duplikat nama dengan nomor berbeda
             if (!existsByCode && !existsByName) {
-              const isVeryRecent = u.createdAt && (Date.now() - new Date(u.createdAt).getTime() < 5 * 60 * 1000);
+              const uCreatedMs = parseAnyDateToMs(u.createdAt);
+              const isVeryRecent = uCreatedMs > 0 && (Date.now() - uCreatedMs < 5 * 60 * 1000);
               if (rawSiswaArr.length === 0 || isVeryRecent) {
                 rawSiswaArr.push({
                   id: `SISWA-${u.kodePendaftaran}`,
                   noPendaftaran: u.kodePendaftaran,
-                  createdAt: u.createdAt || new Date().toISOString(),
+                  createdAt: u.createdAt ? formatDateTimeWib(u.createdAt) : formatDateTimeWib(),
                   namaLengkap: u.namaSiswa,
                   namaPanggilan: u.namaSiswa ? u.namaSiswa.split(' ')[0] : '',
                   nisn: '',
@@ -1684,7 +1909,12 @@ export const gasService = {
           const cleanSiswaList = deduplicateSiswaByNo(rawSiswaArr);
           localStorage.setItem(LOCAL_SISWA_KEY, JSON.stringify(cleanSiswaList));
           if (Array.isArray(db.dataIndukList)) {
-            const cleanIndukList = deduplicateDataIndukByNo(db.dataIndukList);
+            const cleanIndukList = deduplicateDataIndukByNo(db.dataIndukList).map((d: DataIndukSiswa) => ({
+              ...d,
+              tanggalLahir: formatDateOnlyWib(d.tanggalLahir) || d.tanggalLahir || '',
+              tanggalDiterima: formatDateOnlyWib(d.tanggalDiterima) || d.tanggalDiterima || '',
+              updatedAt: d.updatedAt ? formatDateTimeWib(d.updatedAt) : formatDateTimeWib()
+            }));
             localStorage.setItem(LOCAL_DATA_INDUK_KEY, JSON.stringify(cleanIndukList));
           }
           localStorage.setItem(LOCAL_OTM_RAW_KEY, JSON.stringify(db.otmMap && typeof db.otmMap === 'object' ? db.otmMap : {}));
@@ -1713,8 +1943,8 @@ export const gasService = {
                 const localItem = mergedHasilOrtuMap[existingKey];
                 if (localItem) {
                   // Hanya pertahankan TTD lokal jika tanda tangan lokal di HP dibuat LEBIH BARU dari waktu update draft remote
-                  const localSignTime = localItem.signedFromHpAt ? new Date(localItem.signedFromHpAt).getTime() : 0;
-                  const remoteUpdateTime = unwrapped.updatedAt ? new Date(unwrapped.updatedAt).getTime() : 0;
+                  const localSignTime = parseAnyDateToMs(localItem.signedFromHpAt);
+                  const remoteUpdateTime = parseAnyDateToMs(unwrapped.updatedAt);
                   const keepLocalSignature = Boolean(
                     localItem.isTtdOrtuSigned &&
                     localItem.ttdOrtuBase64 &&
@@ -1761,8 +1991,8 @@ export const gasService = {
               if (!prevItem) {
                 mergedHasilOrtuMap[existingKey] = item;
               } else {
-                const localSignTime = prevItem.signedFromHpAt ? new Date(prevItem.signedFromHpAt).getTime() : 0;
-                const gvizUpdateTime = item.updatedAt ? new Date(item.updatedAt).getTime() : 0;
+                const localSignTime = parseAnyDateToMs(prevItem.signedFromHpAt);
+                const gvizUpdateTime = parseAnyDateToMs(item.updatedAt);
                 const keepLocalSignature = Boolean(
                   prevItem.isTtdOrtuSigned &&
                   prevItem.ttdOrtuBase64 &&
@@ -1795,11 +2025,18 @@ export const gasService = {
           } catch {}
 
           localStorage.setItem(LOCAL_HASIL_ORTU_KEY, JSON.stringify(mergedHasilOrtuMap));
-          localStorage.setItem(LOCAL_OBS_SISWA_KEY, JSON.stringify(Array.isArray(db.observasiList) ? db.observasiList : []));
+          const normalizedObsList = (Array.isArray(db.observasiList) ? db.observasiList : []).map((o: any) => ({
+            ...o,
+            createdAt: o.createdAt ? formatDateTimeWib(o.createdAt) : formatDateTimeWib()
+          }));
+          localStorage.setItem(LOCAL_OBS_SISWA_KEY, JSON.stringify(normalizedObsList));
           if (Array.isArray(db.wawancaraSiswaList)) {
-            const filteredWs = db.wawancaraSiswaList.filter(
-              (w: any) => String(w?.noPendaftaran || '').trim() !== '__TRACKING_PENGUMUMAN__'
-            );
+            const filteredWs = db.wawancaraSiswaList
+              .filter((w: any) => String(w?.noPendaftaran || '').trim() !== '__TRACKING_PENGUMUMAN__')
+              .map((w: any) => ({
+                ...w,
+                updatedAt: w.updatedAt ? formatDateTimeWib(w.updatedAt) : formatDateTimeWib()
+              }));
             localStorage.setItem(LOCAL_WS_KEY, JSON.stringify(filteredWs));
           }
 
@@ -1889,6 +2126,7 @@ export const gasService = {
               asalSekolah: asalSekolah || 'SD/MI Pendaftar',
               jadwalDaftarUlang: kl.status === 'LULUS' ? (jadwal || '20 - 25 Januari 2027') : '-',
               tanggalBatasPengunduranDiri: kl.status === 'LULUS' ? (batasUndurDiri || this.getDefaultBatasPengunduranDiri()) : '-',
+              updatedAt: kl.updatedAt ? formatDateTimeWib(kl.updatedAt) : formatDateTimeWib(),
               statusKirimPesan: finalKirimCell,
               statusCekSeleksi: finalCekCell,
               statusUnduhSkhs: finalUnduhCell
@@ -2001,32 +2239,44 @@ export const gasService = {
   },
 
   // Mengambil hasil observasi ortu jika sudah pernah diwawancara / draft (case-insensitive & otomatis mengurai wrapper data/record)
-  getHasilWawancaraOrtu(noPendaftaran: string): HasilObservasiOrtuData | null {
-    if (!noPendaftaran) return null;
+  getHasilWawancaraOrtu(noPendaftaran: string, namaSiswaFallback?: string): HasilObservasiOrtuData | null {
+    if (!noPendaftaran && !namaSiswaFallback) return null;
     const raw = localStorage.getItem(LOCAL_HASIL_ORTU_KEY);
     if (!raw) return null;
     try {
       const map: { [noPend: string]: any } = JSON.parse(raw);
-      const cleanTarget = noPendaftaran.trim().toUpperCase();
+      const cleanTarget = (noPendaftaran || '').trim().toUpperCase();
 
-      if (map[noPendaftaran]) {
+      if (noPendaftaran && map[noPendaftaran]) {
         return unwrapHasilOrtuRecord(map[noPendaftaran], noPendaftaran);
       }
 
-      const matchingKey = Object.keys(map).find(k => k.trim().toUpperCase() === cleanTarget);
-      if (matchingKey) {
-        return unwrapHasilOrtuRecord(map[matchingKey], matchingKey);
+      if (cleanTarget) {
+        const matchingKey = Object.keys(map).find(k => k.trim().toUpperCase() === cleanTarget);
+        if (matchingKey) {
+          return unwrapHasilOrtuRecord(map[matchingKey], matchingKey);
+        }
+
+        // Fallback: cari di dalam objek jika tersimpan dengan key lain
+        for (const k of Object.keys(map)) {
+          const unwrapped = unwrapHasilOrtuRecord(map[k], k);
+          if (
+            unwrapped &&
+            (unwrapped.noPendaftaran.trim().toUpperCase() === cleanTarget ||
+              unwrapped.idSiswa.trim().toUpperCase() === cleanTarget)
+          ) {
+            return unwrapped;
+          }
+        }
       }
 
-      // Fallback: cari di dalam objek jika tersimpan dengan key lain
-      for (const k of Object.keys(map)) {
-        const unwrapped = unwrapHasilOrtuRecord(map[k], k);
-        if (
-          unwrapped &&
-          (unwrapped.noPendaftaran.trim().toUpperCase() === cleanTarget ||
-            unwrapped.idSiswa.trim().toUpperCase() === cleanTarget)
-        ) {
-          return unwrapped;
+      if (namaSiswaFallback && namaSiswaFallback.trim()) {
+        const cleanName = namaSiswaFallback.trim().toLowerCase();
+        for (const k of Object.keys(map)) {
+          const unwrapped = unwrapHasilOrtuRecord(map[k], k);
+          if (unwrapped && (unwrapped.namaSiswa || '').trim().toLowerCase() === cleanName) {
+            return unwrapped;
+          }
         }
       }
     } catch {}
@@ -2052,8 +2302,8 @@ export const gasService = {
 
     const cleanId = String(formObject.idSiswa || '').trim();
     const existing = this.getHasilWawancaraOrtu(cleanId);
-    const dateStr = new Date().toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }).replace(/\//g, '-');
-    const nowIso = new Date().toISOString();
+    const dateStr = formatDateOnlyWib(new Date()).replace(/\//g, '-');
+    const nowWib = formatDateTimeWib();
 
     // ATURAN 1: Jika draft/wawancara sudah pernah disimpan, nama pewawancara awal melekat selamanya
     // dan seluruh isi wawancara dikunci kecuali bagian Catatan Khusus!
@@ -2110,9 +2360,9 @@ export const gasService = {
       pdfUrl: existing?.pdfUrl,
       status: resolvedStatus,
       isTtdOrtuSigned: hasTtdOrtu,
-      signedFromHpAt: hasTtdOrtu ? (existing?.signedFromHpAt || nowIso) : undefined,
-      createdAt: existing?.createdAt || nowIso,
-      updatedAt: nowIso
+      signedFromHpAt: hasTtdOrtu ? (existing?.signedFromHpAt ? formatDateTimeWib(existing.signedFromHpAt) : nowWib) : undefined,
+      createdAt: existing?.createdAt ? formatDateTimeWib(existing.createdAt) : nowWib,
+      updatedAt: nowWib
     };
 
     map[cleanId] = draftData;
@@ -2160,7 +2410,7 @@ export const gasService = {
       };
     }
 
-    const nowIso = new Date().toISOString();
+    const nowWib = formatDateTimeWib();
     let updatedRecord: HasilObservasiOrtuData;
 
     if (!existing) {
@@ -2179,15 +2429,15 @@ export const gasService = {
         namaAyah: st.namaAyah,
         namaIbu: st.namaIbu,
         namaPewawancara: defaultPewawancara,
-        tanggalWawancara: new Date().toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }).replace(/\//g, '-'),
+        tanggalWawancara: formatDateOnlyWib(new Date()).replace(/\//g, '-'),
         jsonAnswers: [],
         catatanKhusus: '-',
         ttdOrtuBase64: ttdOrtuBase64,
         status: 'ttd_ortu_tersimpan',
         isTtdOrtuSigned: true,
-        signedFromHpAt: nowIso,
-        createdAt: nowIso,
-        updatedAt: nowIso
+        signedFromHpAt: nowWib,
+        createdAt: nowWib,
+        updatedAt: nowWib
       };
     } else {
       updatedRecord = {
@@ -2196,9 +2446,10 @@ export const gasService = {
         noPendaftaran: cleanNo,
         ttdOrtuBase64: ttdOrtuBase64,
         isTtdOrtuSigned: true,
-        signedFromHpAt: nowIso,
+        signedFromHpAt: nowWib,
         status: 'ttd_ortu_tersimpan',
-        updatedAt: nowIso
+        createdAt: existing.createdAt ? formatDateTimeWib(existing.createdAt) : nowWib,
+        updatedAt: nowWib
       };
     }
 
@@ -2246,7 +2497,7 @@ export const gasService = {
   }): Promise<{ success: boolean; pdfUrl: string; fromClientPdf?: boolean; message: string; data: HasilObservasiOrtuData }> {
     const cleanId = String(formObject.idSiswa || '').trim();
     const existing = this.getHasilWawancaraOrtu(cleanId);
-    const dateStr = existing?.tanggalWawancara || new Date().toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }).replace(/\//g, '-');
+    const dateStr = existing?.tanggalWawancara || formatDateOnlyWib(new Date()).replace(/\//g, '-');
     const appSettings = this.getAppSettings();
 
     // Deteksi apakah URL adalah link file langsung di Google Drive (/file/d/.../view)
@@ -2279,7 +2530,7 @@ export const gasService = {
         })
       : rawAnswers;
 
-    const nowIso = new Date().toISOString();
+    const nowWib = formatDateTimeWib();
     const finalTtdOrtu = formObject.ttdOrtuBase64 || existing?.ttdOrtuBase64 || '';
     const finalTtdPewawancara = formObject.ttdPewawancaraBase64 || existing?.ttdPewawancaraBase64 || '';
 
@@ -2301,9 +2552,9 @@ export const gasService = {
       pdfUrl: pdfUrl,
       status: 'selesai',
       isTtdOrtuSigned: Boolean(finalTtdOrtu),
-      signedFromHpAt: finalTtdOrtu ? (existing?.signedFromHpAt || nowIso) : undefined,
-      createdAt: existing?.createdAt || nowIso,
-      updatedAt: nowIso
+      signedFromHpAt: finalTtdOrtu ? (existing?.signedFromHpAt ? formatDateTimeWib(existing.signedFromHpAt) : nowWib) : undefined,
+      createdAt: existing?.createdAt ? formatDateTimeWib(existing.createdAt) : nowWib,
+      updatedAt: nowWib
     };
 
     // Kirim ke GAS terlebih dahulu jika online agar mengunggah file PDF persis pratinjau ke Folder Google Drive dan mengunci status = 'selesai'
@@ -2327,6 +2578,8 @@ export const gasService = {
         ttdOrtuBase64: finalTtdOrtu,
         ttdPewawancaraBase64: finalTtdPewawancara,
         status: 'selesai',
+        createdAt: savedData.createdAt,
+        updatedAt: savedData.updatedAt,
         jsonAnswers: JSON.stringify(lockedAnswers),
         pdfUrl: pdfUrl,
         pdfBase64: formObject.pdfBase64 || ''
@@ -2455,7 +2708,7 @@ export const gasService = {
       kategoriPembiayaan: resolvedKategori,
       rincianBiaya: resolvedRincian,
       pdfUrl: pdfUrl,
-      createdAt: data.createdAt || new Date().toISOString()
+      createdAt: data.createdAt ? formatDateTimeWib(data.createdAt) : formatDateTimeWib()
     };
 
     if (idx >= 0) {
@@ -2489,12 +2742,18 @@ export const gasService = {
   },
 
   // Mengambil lembar observasi siswa untuk satu siswa
-  getObservasiSiswa(noPendaftaran: string): ObservasiSiswaData | null {
-    if (!noPendaftaran) return null;
-    const targetKey = String(noPendaftaran).trim().toUpperCase();
+  getObservasiSiswa(noPendaftaran: string, namaSiswaFallback?: string): ObservasiSiswaData | null {
+    if (!noPendaftaran && !namaSiswaFallback) return null;
+    const targetKey = String(noPendaftaran || '').trim().toUpperCase();
     const raw = localStorage.getItem(LOCAL_OBS_SISWA_KEY);
     const list: ObservasiSiswaData[] = raw ? JSON.parse(raw) : [];
-    const item = list.find(o => String(o.noPendaftaran || '').trim().toUpperCase() === targetKey);
+    let item = targetKey
+      ? list.find(o => String(o.noPendaftaran || '').trim().toUpperCase() === targetKey)
+      : undefined;
+    if (!item && namaSiswaFallback && namaSiswaFallback.trim()) {
+      const cleanName = namaSiswaFallback.trim().toLowerCase();
+      item = list.find(o => String(o.namaSiswa || '').trim().toLowerCase() === cleanName);
+    }
     if (!item) return null;
     if (item.kategoriPembiayaan && !item.rincianBiaya) {
       item.rincianBiaya = this.getPembiayaanByCategory(item.kategoriPembiayaan);
@@ -2622,12 +2881,80 @@ export const gasService = {
     }
   },
 
-  // Simpan Asesmen Mandiri Siswa
+  // Ambil Asesmen Mandiri & Tes Potensi Siswa berdasarkan Nomor Pendaftaran
+  getWawancaraSiswa(noPendaftaran: string): WawancaraSiswaData | null {
+    if (!noPendaftaran) return null;
+    try {
+      const raw = localStorage.getItem(LOCAL_WS_KEY);
+      const all: WawancaraSiswaData[] = raw ? JSON.parse(raw) : [];
+      const found = all.find(
+        w => (w.noPendaftaran || '').trim().toUpperCase() === noPendaftaran.trim().toUpperCase()
+      );
+      return found || null;
+    } catch {
+      return null;
+    }
+  },
+
+  getAllWawancaraSiswa(): WawancaraSiswaData[] {
+    try {
+      const raw = localStorage.getItem(LOCAL_WS_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async setBlokirTpaSiswa(params: {
+    noPendaftaran: string;
+    namaLengkap: string;
+    isBlocked: boolean;
+    alasan?: string;
+    diblokirOleh?: string;
+  }): Promise<{ success: boolean; data: WawancaraSiswaData }> {
+    const existing = this.getWawancaraSiswa(params.noPendaftaran);
+    const payload: WawancaraSiswaData = {
+      ...(existing || {
+        id: `WS-${params.noPendaftaran}`,
+        siswaId: params.noPendaftaran,
+        noPendaftaran: params.noPendaftaran,
+        namaLengkap: params.namaLengkap,
+        kebiasaanSholat: 'Tepat Waktu Mandiri',
+        kemampuanMembacaQuran: 'Cukup Lancar',
+        jumlahJuzHafalan: 'Belum Ada',
+        suratFavorit: '',
+        motivasiMasukSMPIT: '',
+        minatBakat: [],
+        citaCita: '',
+        kegiatanWaktuLuang: '',
+        updatedAt: formatDateTimeWib(),
+      }),
+      noPendaftaran: params.noPendaftaran,
+      namaLengkap: params.namaLengkap || existing?.namaLengkap || '',
+      isBlockedTpa: params.isBlocked,
+      alasanBlokirTpa: params.isBlocked
+        ? params.alasan || 'Terdeteksi melakukan kecurangan / mencontek saat pengerjaan soal Tes Potensi Murid (TPA).'
+        : '',
+      waktuBlokirTpa: params.isBlocked ? formatDateTimeWib() : '',
+      diblokirOleh: params.isBlocked ? params.diblokirOleh || 'Penguji Observasi Murid' : '',
+      updatedAt: formatDateTimeWib(),
+    };
+    return this.saveWawancaraSiswa(payload);
+  },
+
+  // Simpan Asesmen Mandiri & Tes Potensi Siswa
   async saveWawancaraSiswa(data: WawancaraSiswaData): Promise<{ success: boolean; data: WawancaraSiswaData }> {
     const raw = localStorage.getItem(LOCAL_WS_KEY);
     const all: WawancaraSiswaData[] = raw ? JSON.parse(raw) : [];
-    const idx = all.findIndex(w => w.noPendaftaran === data.noPendaftaran);
-    const updated = { ...data, updatedAt: new Date().toISOString() };
+    const idx = all.findIndex(
+      w => (w.noPendaftaran || '').trim().toUpperCase() === (data.noPendaftaran || '').trim().toUpperCase()
+    );
+    const prev = idx >= 0 ? all[idx] : {};
+    const updated: WawancaraSiswaData = {
+      ...prev,
+      ...data,
+      updatedAt: formatDateTimeWib()
+    };
 
     if (idx >= 0) {
       all[idx] = updated;
@@ -2636,10 +2963,78 @@ export const gasService = {
     }
     localStorage.setItem(LOCAL_WS_KEY, JSON.stringify(all));
 
+    // Sinkronkan skor Tes Potensi Akademik & Psikotes ke ObservasiSiswa jika ada pembaruan nilai tes
+    const tesSummary = extractTesPotensiSummary(updated);
+    if (tesSummary.hasAkademik || tesSummary.hasPsikotes) {
+      try {
+        const rawObs = localStorage.getItem(LOCAL_OBS_SISWA_KEY);
+        const obsList: ObservasiSiswaData[] = rawObs ? JSON.parse(rawObs) : [];
+        const obsIdx = obsList.findIndex(
+          o => (o.noPendaftaran || '').trim().toUpperCase() === (updated.noPendaftaran || '').trim().toUpperCase()
+        );
+        if (obsIdx >= 0) {
+          const existingObs = obsList[obsIdx];
+          const nextAkademik = tesSummary.hasAkademik
+            ? tesSummary.nilaiAkademikTotal
+            : existingObs.nilaiAkademikDasar;
+          const nextPsikotes = tesSummary.hasPsikotes
+            ? tesSummary.nilaiPsikotes
+            : existingObs.nilaiPsikotes;
+
+          const existingAkadNote = (existingObs.catatanAkademikDasar || '').trim();
+          const isAutoAkadNote =
+            !existingAkadNote ||
+            existingAkadNote.startsWith('Tes Potensi Akademik CBT:') ||
+            existingAkadNote.startsWith('Hasil Tes Akademik');
+          const nextCatatanAkad =
+            tesSummary.hasAkademik && isAutoAkadNote
+              ? tesSummary.autoCatatanAkademik
+              : existingObs.catatanAkademikDasar;
+
+          const existingPsikoNote = (existingObs.catatanPsikotes || '').trim();
+          const isAutoPsikoNote =
+            !existingPsikoNote ||
+            existingPsikoNote.startsWith('Tes Potensi Psikotes CBT:') ||
+            existingPsikoNote.startsWith('Hasil Psikotes');
+          const nextCatatanPsiko =
+            tesSummary.hasPsikotes && isAutoPsikoNote
+              ? tesSummary.autoCatatanPsikotes
+              : existingObs.catatanPsikotes;
+
+          const scores = [
+            existingObs.nilaiTahsin,
+            existingObs.nilaiTahfidz,
+            existingObs.nilaiKarakterAdab,
+            nextAkademik,
+            nextPsikotes
+          ].filter(v => v !== undefined && v !== null && Number(v) > 0) as number[];
+          const totalSkor = scores.reduce((a, b) => a + Number(b), 0);
+          const rataRata = scores.length > 0 ? Math.round((totalSkor / scores.length) * 10) / 10 : 0;
+
+          obsList[obsIdx] = {
+            ...existingObs,
+            nilaiAkademikDasar: nextAkademik,
+            catatanAkademikDasar: nextCatatanAkad,
+            nilaiPsikotes: nextPsikotes,
+            catatanPsikotes: nextCatatanPsiko,
+            totalSkor,
+            rataRata
+          };
+          localStorage.setItem(LOCAL_OBS_SISWA_KEY, JSON.stringify(obsList));
+        }
+      } catch {
+        // Ignore local sync error
+      }
+    }
+
     const gasUrl = this.getGasUrl();
     if (gasUrl && navigator.onLine) {
       await postToGas(gasUrl, { action: 'saveWawancaraSiswa', data: updated });
       this.setLastSyncTime();
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('spmb_db_updated'));
     }
 
     return { success: true, data: updated };
@@ -2722,20 +3117,27 @@ export const gasService = {
     const raw = localStorage.getItem(LOCAL_SISWA_KEY);
     const all: DataSiswa[] = raw ? JSON.parse(raw) : [];
     const index = all.findIndex(s => s.noPendaftaran === siswa.noPendaftaran);
+    const nowWib = formatDateTimeWib();
+    const normalizedSiswa: DataSiswa = {
+      ...siswa,
+      tanggalLahir: formatDateOnlyWib(siswa.tanggalLahir) || siswa.tanggalLahir || '',
+      createdAt: siswa.createdAt ? formatDateTimeWib(siswa.createdAt) : (index >= 0 && all[index]?.createdAt ? formatDateTimeWib(all[index].createdAt) : nowWib),
+      updatedAt: nowWib
+    };
     if (index >= 0) {
-      all[index] = { ...siswa, updatedAt: new Date().toISOString() };
+      all[index] = normalizedSiswa;
     } else {
-      all.push({ ...siswa, createdAt: new Date().toISOString() });
+      all.push(normalizedSiswa);
     }
     localStorage.setItem(LOCAL_SISWA_KEY, JSON.stringify(all));
 
     const gasUrl = this.getGasUrl();
     if (gasUrl && navigator.onLine) {
-      await postToGas(gasUrl, { action: 'saveDataSiswa', siswa });
+      await postToGas(gasUrl, { action: 'saveDataSiswa', siswa: normalizedSiswa });
       this.setLastSyncTime();
     }
 
-    return { success: true, data: siswa };
+    return { success: true, data: normalizedSiswa };
   },
 
   // Detail Siswa (langsung dari Database Google Spreadsheet + fallback dari Sheet Users)
@@ -2762,6 +3164,7 @@ export const gasService = {
         ...foundSiswa,
         namaLengkap: validNama,
         namaPanggilan: foundSiswa.namaPanggilan || (validNama ? validNama.split(' ')[0] : ''),
+        tanggalLahir: formatDateOnlyWib(foundSiswa.tanggalLahir) || foundSiswa.tanggalLahir || '',
         asalSekolah: validAsal,
         namaAyah: foundSiswa.namaAyah || matchingUser?.namaOrangTua || '',
         nomorHandphone: foundSiswa.nomorHandphone || matchingUser?.nomorHp || '',
@@ -2774,7 +3177,7 @@ export const gasService = {
       return {
         id: `SISWA-${matchingUser.kodePendaftaran}`,
         noPendaftaran: matchingUser.kodePendaftaran,
-        createdAt: matchingUser.createdAt || new Date().toISOString(),
+        createdAt: matchingUser.createdAt ? formatDateTimeWib(matchingUser.createdAt) : formatDateTimeWib(),
         namaLengkap: matchingUser.namaSiswa,
         namaPanggilan: matchingUser.namaSiswa ? matchingUser.namaSiswa.split(' ')[0] : '',
         nisn: '',
@@ -3146,7 +3549,7 @@ export const gasService = {
       tanggalBatasPengunduranDiri: newStatus === 'LULUS' ? effectiveBatasUndurDiri : '-',
       kategoriPembiayaan: effectiveKategori,
       rincianBiaya: effectiveRincian,
-      updatedAt: new Date().toISOString(),
+      updatedAt: formatDateTimeWib(),
       statusKirimPesan: list[idx]?.statusKirimPesan || 'BELUM',
       statusCekSeleksi: list[idx]?.statusCekSeleksi || 'BELUM',
       statusUnduhSkhs: list[idx]?.statusUnduhSkhs || 'BELUM'
@@ -3329,7 +3732,7 @@ export const gasService = {
       sekolahAsal: payload.sekolahAsal.trim(),
       nomorHp: normalizedWaPhone,
       emailOrangTua: payload.emailOrangTua.trim(),
-      createdAt: new Date().toISOString(),
+      createdAt: formatDateTimeWib(),
       role: 'siswa'
     };
 
@@ -3342,7 +3745,7 @@ export const gasService = {
     const newStudentData: DataSiswa = {
       id: `SISWA-${Date.now()}`,
       noPendaftaran: uniqueCode,
-      createdAt: new Date().toISOString(),
+      createdAt: formatDateTimeWib(),
       namaLengkap: payload.namaSiswa.trim(),
       namaPanggilan: payload.namaSiswa.trim().split(' ')[0],
       nisn: '',
@@ -3511,7 +3914,7 @@ export const gasService = {
           sekolahAsal: matchingSiswa.asalSekolah,
           nomorHp: matchingSiswa.nomorHandphone,
           emailOrangTua: matchingSiswa.emailAyah || matchingSiswa.emailIbu || '',
-          createdAt: matchingSiswa.createdAt || new Date().toISOString(),
+          createdAt: matchingSiswa.createdAt ? formatDateTimeWib(matchingSiswa.createdAt) : formatDateTimeWib(),
           role: 'siswa'
         };
         allUsers.push(found);
@@ -3577,8 +3980,9 @@ export const gasService = {
   },
 
   async updateStudentNis(noPendaftaran: string, nis: string): Promise<{ success: boolean; message: string }> {
+    const cleanTarget = String(noPendaftaran || '').trim().toUpperCase();
     const list = this.getDataIndukList();
-    const idx = list.findIndex(d => d.noPendaftaran === noPendaftaran);
+    const idx = list.findIndex(d => String(d.noPendaftaran || '').trim().toUpperCase() === cleanTarget);
     if (idx === -1) {
       return { success: false, message: 'Data siswa belum tercatat di Buku Induk Sekolah.' };
     }
@@ -3586,7 +3990,7 @@ export const gasService = {
     list[idx] = {
       ...list[idx],
       nis: nis.trim(),
-      updatedAt: new Date().toISOString()
+      updatedAt: formatDateTimeWib()
     };
 
     localStorage.setItem(LOCAL_DATA_INDUK_KEY, JSON.stringify(list));
@@ -3598,7 +4002,7 @@ export const gasService = {
     if (gasUrl && navigator.onLine) {
       await postToGas(gasUrl, {
         action: 'updateNis',
-        noPendaftaran,
+        noPendaftaran: list[idx].noPendaftaran,
         nis: nis.trim()
       });
       this.setLastSyncTime();
@@ -3621,9 +4025,11 @@ export const gasService = {
     const added: DataIndukSiswa[] = [];
 
     noPendaftaranList.forEach(noPend => {
-      const st = siswaList.find(s => s.noPendaftaran === noPend);
+      const cleanNo = String(noPend || '').trim().toUpperCase();
+      if (!cleanNo) return;
+      const st = siswaList.find(s => String(s.noPendaftaran || '').trim().toUpperCase() === cleanNo) || this.getSiswaByNo(cleanNo);
       if (st) {
-        const existingIdx = currentInduk.findIndex(d => d.noPendaftaran === noPend);
+        const existingIdx = currentInduk.findIndex(d => String(d.noPendaftaran || '').trim().toUpperCase() === cleanNo);
         const nextUrut = existingIdx >= 0 ? (currentInduk[existingIdx].noUrut || existingIdx + 1) : (currentInduk.length + 1);
         const converted = convertDataSiswaToDataInduk(st, existingIdx >= 0 ? currentInduk[existingIdx].nis : '', nextUrut);
 
@@ -3663,8 +4069,9 @@ export const gasService = {
   },
 
   async removeFromDataInduk(noPendaftaran: string): Promise<{ success: boolean; message: string }> {
+    const cleanTarget = String(noPendaftaran || '').trim().toUpperCase();
     const list = this.getDataIndukList();
-    const filtered = list.filter(d => d.noPendaftaran !== noPendaftaran);
+    const filtered = list.filter(d => String(d.noPendaftaran || '').trim().toUpperCase() !== cleanTarget);
     const renumbered = filtered.map((item, idx) => ({ ...item, noUrut: idx + 1 }));
 
     localStorage.setItem(LOCAL_DATA_INDUK_KEY, JSON.stringify(renumbered));
@@ -3752,7 +4159,7 @@ export const gasService = {
         ...item,
         noUrut: idx + 1, // No Urut baris tetap konsisten mengikuti urutan baris database
         nis: assignedNis,
-        updatedAt: new Date().toISOString()
+        updatedAt: formatDateTimeWib()
       };
     });
 
@@ -3858,7 +4265,7 @@ export const gasService = {
         statusKirimPesan: updates.statusKirimPesan !== undefined ? updates.statusKirimPesan : (current.statusKirimPesan || 'BELUM'),
         statusCekSeleksi: updates.statusCekSeleksi !== undefined ? updates.statusCekSeleksi : (current.statusCekSeleksi || 'BELUM'),
         statusUnduhSkhs: updates.statusUnduhSkhs !== undefined ? updates.statusUnduhSkhs : (current.statusUnduhSkhs || 'BELUM'),
-        updatedAt: new Date().toISOString()
+        updatedAt: formatDateTimeWib()
       };
       localStorage.setItem(LOCAL_LULUS_KEY, JSON.stringify(kelulusanList));
     }
@@ -3880,12 +4287,12 @@ export const gasService = {
   markWaSent(noPendaftaran: string, sentBy: string = 'Panitia SPMB') {
     const key = (noPendaftaran || '').trim().toUpperCase();
     if (!key) return;
-    const nowIso = new Date().toISOString();
-    const sheetVal = formatStatusPengumumanForSheet(true, nowIso);
+    const nowWib = formatDateTimeWib();
+    const sheetVal = formatStatusPengumumanForSheet(true, nowWib);
     const logs: Record<string, any> = this.getWaLogs();
     logs[key] = {
       ...(logs[key] || {}),
-      sentAt: nowIso,
+      sentAt: nowWib,
       sentBy,
       updatedAtMs: Date.now()
     };
@@ -3909,7 +4316,7 @@ export const gasService = {
     const key = (noPendaftaran || '').trim().toUpperCase();
     if (!key || key === '-') return;
     const logs: Record<string, any> = this.getWaLogs();
-    const existingTime = logs[key]?.cekSeleksiAt || new Date().toISOString();
+    const existingTime = logs[key]?.cekSeleksiAt ? formatDateTimeWib(logs[key].cekSeleksiAt) : formatDateTimeWib();
     const sheetVal = formatStatusPengumumanForSheet(true, existingTime);
     logs[key] = {
       ...(logs[key] || {}),
@@ -3936,14 +4343,14 @@ export const gasService = {
     const key = (noPendaftaran || '').trim().toUpperCase();
     if (!key || key === '-') return;
     const logs: Record<string, any> = this.getWaLogs();
-    const nowIso = new Date().toISOString();
-    const cekTime = logs[key]?.cekSeleksiAt || nowIso;
+    const nowWib = formatDateTimeWib();
+    const cekTime = logs[key]?.cekSeleksiAt ? formatDateTimeWib(logs[key].cekSeleksiAt) : nowWib;
     const sheetCekVal = formatStatusPengumumanForSheet(true, cekTime);
-    const sheetUnduhVal = formatStatusPengumumanForSheet(true, nowIso);
+    const sheetUnduhVal = formatStatusPengumumanForSheet(true, nowWib);
     logs[key] = {
       ...(logs[key] || {}),
       cekSeleksiAt: cekTime,
-      unduhSkhsAt: nowIso,
+      unduhSkhsAt: nowWib,
       updatedAtMs: Date.now()
     };
     this.saveWaLogs(logs);

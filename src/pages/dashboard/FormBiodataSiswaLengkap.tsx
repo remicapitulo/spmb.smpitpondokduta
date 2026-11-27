@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { DataSiswa } from '../../types';
+import { formatDateOnlyWib, toHtmlDateInputValue } from '../../services/gasService';
 import { 
   DATA_WILAYAH_RUJUKAN, 
   DAFTAR_SEKOLAH_ASAL 
@@ -297,8 +298,8 @@ export const FormBiodataSiswaLengkap: React.FC<Props> = ({
               <input
                 type="date"
                 required
-                value={formData.tanggalLahir || ''}
-                onChange={(e) => updateField('tanggalLahir', e.target.value)}
+                value={toHtmlDateInputValue(formData.tanggalLahir)}
+                onChange={(e) => updateField('tanggalLahir', formatDateOnlyWib(e.target.value) || e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300"
               />
             </div>

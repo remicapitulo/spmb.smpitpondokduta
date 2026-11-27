@@ -24,7 +24,8 @@ import {
   Upload,
   Trash2,
   Crop,
-  Settings
+  Settings,
+  UserCheck
 } from 'lucide-react';
 
 interface Props {
@@ -47,6 +48,9 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
   const [heroPhotoUrl, setHeroPhotoUrl] = useState(initialSettings.heroPhotoUrl);
   const [heroDriveUrl, setHeroDriveUrl] = useState(initialSettings.heroDriveUrl || '');
   const [heroCropMode, setHeroCropMode] = useState<'cutout' | 'full'>(initialSettings.heroCropMode || 'cutout');
+  const [kepalaSekolahNama, setKepalaSekolahNama] = useState(initialSettings.kepalaSekolahNama || 'ABU HARIPIN, M.Pd');
+  const [kepalaSekolahNik, setKepalaSekolahNik] = useState(initialSettings.kepalaSekolahNik || '03.13.01.13');
+  const [tanggalPengesahan, setTanggalPengesahan] = useState(initialSettings.tanggalPengesahan || '22 Desember 2027');
   const [isCloudSynced, setIsCloudSynced] = useState<boolean>(Boolean(initialSettings.isCloudSynced));
 
   const [isBusy, setIsBusy] = useState(false);
@@ -74,11 +78,14 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
       setHeroPhotoUrl(current.heroPhotoUrl);
       setHeroDriveUrl(current.heroDriveUrl || '');
       setHeroCropMode(current.heroCropMode || 'cutout');
+      setKepalaSekolahNama(current.kepalaSekolahNama || 'ABU HARIPIN, M.Pd');
+      setKepalaSekolahNik(current.kepalaSekolahNik || '03.13.01.13');
+      setTanggalPengesahan(current.tanggalPengesahan || '22 Desember 2027');
       setIsCloudSynced(Boolean(current.isCloudSynced));
       setSpreadsheetId(gasService.getSpreadsheetId() || DEFAULT_SPREADSHEET_ID);
       setUrl(gasService.getGasUrl());
 
-      // Sinkronkan & pastikan Foto Badge / Logo yang sudah diupload otomatis masuk ke Sheet "Setting"
+      // Sinkronkan & pastikan Foto Badge / Logo / Data Kepala Sekolah otomatis masuk ke Sheet "Setting"
       gasService.syncSettingsFromCloud().then((synced) => {
         setDriveFolderUrl(synced.driveFolderUrl);
         setLogoUrl(synced.logoUrl);
@@ -86,6 +93,9 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
         setHeroPhotoUrl(synced.heroPhotoUrl);
         setHeroDriveUrl(synced.heroDriveUrl || '');
         setHeroCropMode(synced.heroCropMode || 'cutout');
+        setKepalaSekolahNama(synced.kepalaSekolahNama || 'ABU HARIPIN, M.Pd');
+        setKepalaSekolahNik(synced.kepalaSekolahNik || '03.13.01.13');
+        setTanggalPengesahan(synced.tanggalPengesahan || '22 Desember 2027');
         setIsCloudSynced(Boolean(synced.isCloudSynced));
       });
     }
@@ -129,7 +139,10 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
         driveFolderUrl: driveFolderUrl.trim(),
         logoUrl: rawDataUrl,
         heroPhotoUrl: heroPhotoUrl.trim(),
-        heroCropMode
+        heroCropMode,
+        kepalaSekolahNama: kepalaSekolahNama.trim() || 'ABU HARIPIN, M.Pd',
+        kepalaSekolahNik: kepalaSekolahNik.trim() || '03.13.01.13',
+        tanggalPengesahan: tanggalPengesahan.trim() || '22 Desember 2027'
       },
       url
     );
@@ -168,7 +181,10 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
         driveFolderUrl: driveFolderUrl.trim(),
         logoUrl: logoUrl.trim(),
         heroPhotoUrl: rawDataUrl,
-        heroCropMode
+        heroCropMode,
+        kepalaSekolahNama: kepalaSekolahNama.trim() || 'ABU HARIPIN, M.Pd',
+        kepalaSekolahNik: kepalaSekolahNik.trim() || '03.13.01.13',
+        tanggalPengesahan: tanggalPengesahan.trim() || '22 Desember 2027'
       },
       url
     );
@@ -192,7 +208,7 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
     gasService.setGasUrl(url);
 
     setIsBusy(true);
-    setBusyLabel('Menyimpan & menyinkronkan Folder Drive, Logo & Foto Badge ke Sheet "Setting"...');
+    setBusyLabel('Menyimpan & menyinkronkan Pengaturan (Folder Drive, Logo, Foto Badge, Kepala Sekolah & Tgl Pengesahan) ke Sheet "Setting"...');
     setStatusResult(null);
 
     const res = await gasService.saveAppSettings(
@@ -200,7 +216,10 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
         driveFolderUrl: driveFolderUrl.trim(),
         logoUrl: logoUrl.trim(),
         heroPhotoUrl: heroPhotoUrl.trim(),
-        heroCropMode
+        heroCropMode,
+        kepalaSekolahNama: kepalaSekolahNama.trim() || 'ABU HARIPIN, M.Pd',
+        kepalaSekolahNik: kepalaSekolahNik.trim() || '03.13.01.13',
+        tanggalPengesahan: tanggalPengesahan.trim() || '22 Desember 2027'
       },
       url
     );
@@ -209,6 +228,9 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
     setLogoDriveUrl(res.settings.logoDriveUrl || '');
     setHeroPhotoUrl(res.settings.heroPhotoUrl);
     setHeroDriveUrl(res.settings.heroDriveUrl || '');
+    setKepalaSekolahNama(res.settings.kepalaSekolahNama);
+    setKepalaSekolahNik(res.settings.kepalaSekolahNik);
+    setTanggalPengesahan(res.settings.tanggalPengesahan);
     setIsCloudSynced(Boolean(res.settings.isCloudSynced));
 
     setIsBusy(false);
@@ -256,7 +278,10 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
         driveFolderUrl: driveFolderUrl.trim(),
         logoUrl: logoUrl.trim(),
         heroPhotoUrl: heroPhotoUrl.trim(),
-        heroCropMode
+        heroCropMode,
+        kepalaSekolahNama: kepalaSekolahNama.trim() || 'ABU HARIPIN, M.Pd',
+        kepalaSekolahNik: kepalaSekolahNik.trim() || '03.13.01.13',
+        tanggalPengesahan: tanggalPengesahan.trim() || '22 Desember 2027'
       },
       url
     );
@@ -282,6 +307,9 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
     setLogoUrl(updated.logoUrl);
     setHeroPhotoUrl(updated.heroPhotoUrl);
     setHeroCropMode(updated.heroCropMode || 'cutout');
+    setKepalaSekolahNama(updated.kepalaSekolahNama || 'ABU HARIPIN, M.Pd');
+    setKepalaSekolahNik(updated.kepalaSekolahNik || '03.13.01.13');
+    setTanggalPengesahan(updated.tanggalPengesahan || '22 Desember 2027');
     setIsBusy(false);
     setStatusResult(res);
     if (onConfigChanged) onConfigChanged();
@@ -726,6 +754,74 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
               </div>
             </div>
 
+            {/* 4. Data Kepala Sekolah, NIK & Tanggal Pengesahan (Acuan Seluruh Unduhan PDF) */}
+            <div className="bg-white p-4 rounded-xl border border-slate-200/90 space-y-3 shadow-2xs">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="font-extrabold text-slate-800 flex items-center gap-1.5 text-xs sm:text-sm">
+                  <UserCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>4. Data Kepala Sekolah, NIK &amp; Tanggal Pengesahan (Acuan Seluruh Unduhan PDF)</span>
+                </label>
+                <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold">
+                  Buku Induk, Cover Rapor &amp; Dokumen Resmi
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <span className="text-[11px] font-bold text-slate-700 block">
+                    Nama Lengkap &amp; Gelar Kepala Sekolah:
+                  </span>
+                  <input
+                    type="text"
+                    value={kepalaSekolahNama}
+                    onChange={(e) => setKepalaSekolahNama(e.target.value)}
+                    placeholder="ABU HARIPIN, M.Pd"
+                    className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-300 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 font-bold text-xs text-slate-900"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-[11px] font-bold text-slate-700 block">
+                    NIK (Nomor Induk Karyawan):
+                  </span>
+                  <input
+                    type="text"
+                    value={kepalaSekolahNik}
+                    onChange={(e) => setKepalaSekolahNik(e.target.value)}
+                    placeholder="03.13.01.13"
+                    className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-300 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 font-mono font-bold text-xs text-slate-900"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-[11px] font-bold text-slate-700 block">
+                    Tanggal Pengesahan (Acuan Cetak Cover Rapor):
+                  </span>
+                  <input
+                    type="text"
+                    value={tanggalPengesahan}
+                    onChange={(e) => setTanggalPengesahan(e.target.value)}
+                    placeholder="22 Desember 2027"
+                    className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-300 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 font-bold text-xs text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                <div>
+                  Acuan tanda tangan &amp; tanggal pengesahan di PDF Buku Induk &amp; Cover Rapor Siswa (tersimpan di Sheet <code className="font-mono font-bold text-emerald-800">&quot;Setting&quot;</code>):
+                </div>
+                <div className="font-bold text-slate-900 bg-white px-2.5 py-1 rounded-lg border border-slate-200 flex items-center gap-2 flex-wrap">
+                  <span className="text-emerald-800 font-semibold">Depok, {tanggalPengesahan || '22 Desember 2027'}</span>
+                  <span className="text-slate-300">|</span>
+                  <span className="underline">{kepalaSekolahNama || 'ABU HARIPIN, M.Pd'}</span>
+                  <span className="text-slate-500 font-mono">
+                    NIK. {(kepalaSekolahNik || '03.13.01.13').replace(/^NIK[\.\:\s]*/i, '').trim()}
+                  </span>
+                </div>
+              </div>
+            </div>
+
             {/* Tombol Simpan Pengaturan Super Admin ke Sheet "Setting" */}
             <button
               type="button"
@@ -734,7 +830,7 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
               className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-700 via-emerald-600 to-teal-700 hover:from-emerald-800 hover:to-teal-800 text-white font-extrabold text-xs sm:text-sm shadow-md flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
             >
               <CheckCircle2 className="w-4 h-4 text-amber-300 shrink-0" />
-              <span>Simpan &amp; Sinkronkan Pengaturan (Folder Drive, Logo &amp; Foto Badge) ke Sheet &quot;Setting&quot;</span>
+              <span>Simpan &amp; Sinkronkan Pengaturan (Folder Drive, Logo, Foto Badge, Kepala Sekolah &amp; Tanggal Pengesahan) ke Sheet &quot;Setting&quot;</span>
             </button>
           </div>
 

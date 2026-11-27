@@ -161,43 +161,42 @@ export const SklKelulusanPrintModal: React.FC<Props> = ({
       <div className="w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col max-h-[95vh] overflow-hidden my-auto">
         
         {/* Modal Controls Header (Sticky top - No Print) */}
-        <div className="no-print bg-slate-900 text-white px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-emerald-600/30 border border-emerald-400/40 text-emerald-300">
+        <div className="no-print bg-slate-900 text-white px-5 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 shrink-0">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="p-2.5 rounded-xl bg-emerald-600/30 border border-emerald-400/40 text-emerald-300 shrink-0">
               <GraduationCap className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 bg-emerald-950/80 px-2.5 py-0.5 rounded-full border border-emerald-500/30">
-                  {isTidakDiterima ? 'Dokumen Resmi 1 Halaman' : 'Dokumen Resmi 2 Halaman'}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 bg-emerald-950/90 px-2.5 py-0.5 rounded-full border border-emerald-500/40 whitespace-nowrap shrink-0">
+                  {isTidakDiterima ? 'Dokumen Resmi 1 Halaman (F4)' : 'Dokumen Resmi 2 Halaman (F4)'}
                 </span>
-                <span className="text-xs text-slate-400">
-                  {isTidakDiterima ? '| Surat Keterangan Hasil Seleksi (Tanpa Lampiran Pembiayaan)' : '| Surat Keterangan Hasil Seleksi & Rincian Daftar Ulang'}
+                <span className="text-xs text-slate-400 truncate">
+                  {isTidakDiterima ? '• Surat Keterangan Hasil Seleksi' : '• Surat Keterangan Hasil Seleksi & Rincian Daftar Ulang'}
                 </span>
               </div>
-              <h3 className="font-extrabold text-sm sm:text-base text-white tracking-wide">
-                {isTidakDiterima ? 'Pratinjau Surat Keterangan Hasil Seleksi Murid' : 'Pratinjau Surat Keterangan Hasil Seleksi Murid'}
+              <h3 className="font-extrabold text-sm sm:text-base text-white tracking-wide truncate mt-0.5">
+                Pratinjau Surat Keterangan Hasil Seleksi Murid
               </h3>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-end sm:self-auto">
+          <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
             {onOpenRincianKategori && !isTidakDiterima && (
               <button
                 type="button"
                 onClick={onOpenRincianKategori}
-                className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+                className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-xs inline-flex items-center gap-1.5 transition cursor-pointer shadow-xs whitespace-nowrap shrink-0"
                 title="Pilih atau sesuaikan rujukan kategori pembiayaan"
               >
-                <Tag className="w-4 h-4" />
-                <span className="hidden sm:inline">Pilihan Rincian Biaya</span>
-                <span className="sm:hidden">Rincian Biaya</span>
+                <Tag className="w-3.5 h-3.5 shrink-0" />
+                <span>Pilihan Rincian Biaya</span>
               </button>
             )}
             <button
               type="button"
               onClick={handlePrint}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer shrink-0"
               title="Cetak Dokumen"
             >
               <Printer className="w-4 h-4" />
@@ -205,7 +204,7 @@ export const SklKelulusanPrintModal: React.FC<Props> = ({
             <button
               type="button"
               onClick={onClose}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white transition cursor-pointer"
+              className="p-2 rounded-xl bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white border border-slate-700 transition cursor-pointer shrink-0"
               title="Tutup"
             >
               <X className="w-5 h-5" />
@@ -1129,20 +1128,28 @@ export const SklKelulusanPrintModal: React.FC<Props> = ({
         </div>
 
         {/* Modal Bottom Footer (No-Print) */}
-        <div className="no-print bg-white px-5 sm:px-6 py-4 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
-          <div className="text-xs text-slate-500 text-center sm:text-left">
-            <span>Dokumen resmi </span>
-            <strong className="text-emerald-800">
-              {isTidakDiterima ? 'Surat Keterangan Hasil Seleksi (Tanpa Lampiran Pembiayaan)' : 'Surat Keterangan Hasil Seleksi & Rincian Daftar Ulang'}
-            </strong>
-            <span> siap dicetak atau diunduh sebagai PDF resmi.</span>
+        <div className="no-print bg-slate-50 px-5 sm:px-6 py-3.5 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="w-8 h-8 rounded-lg bg-emerald-100 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-4 h-4" />
+            </div>
+            <div className="text-xs text-slate-600 min-w-0 leading-snug">
+              <div className="font-bold text-slate-900 truncate">
+                {isTidakDiterima
+                  ? 'Surat Keterangan Hasil Seleksi (1 Halaman F4)'
+                  : 'Surat Keterangan Hasil Seleksi & Rincian Daftar Ulang (2 Halaman F4)'}
+              </div>
+              <div className="text-[11px] text-slate-500 truncate">
+                Peserta: <span className="font-semibold text-slate-700">{data.namaLengkap}</span> ({data.noPendaftaran}) • Siap dicetak / diunduh
+              </div>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
+          <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition cursor-pointer"
+              className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs transition cursor-pointer whitespace-nowrap shrink-0"
             >
               Tutup
             </button>
@@ -1150,17 +1157,17 @@ export const SklKelulusanPrintModal: React.FC<Props> = ({
               type="button"
               onClick={handleDownloadPdf}
               disabled={isDownloading}
-              className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-bold text-xs transition flex items-center gap-2 cursor-pointer shadow-md active:scale-95"
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-700 via-emerald-600 to-teal-700 hover:from-emerald-800 hover:to-teal-800 disabled:opacity-50 text-white font-bold text-xs transition inline-flex items-center justify-center gap-2 cursor-pointer shadow-sm hover:shadow-md active:scale-95 whitespace-nowrap shrink-0"
             >
               {isDownloading ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Menyiapkan Dokumen PDF...</span>
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0 text-amber-300" />
+                  <span>Menyiapkan PDF...</span>
                 </>
               ) : (
                 <>
-                  <Download className="w-4 h-4" />
-                  <span>{isTidakDiterima ? 'Unduh PDF Resmi (1 Lembar)' : 'Unduh PDF Resmi (2 Lembar)'}</span>
+                  <Download className="w-4 h-4 shrink-0 text-amber-300" />
+                  <span>Unduh PDF</span>
                 </>
               )}
             </button>

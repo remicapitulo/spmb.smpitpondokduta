@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { gasService } from '../../services/gasService';
+import { gasService, formatDateTimeWib, parseAnyDateObject } from '../../services/gasService';
 import { 
   DataSiswa, 
   HasilObservasiOrtuData, 
@@ -21,8 +21,15 @@ import { SklKelulusanPrintModal } from './SklKelulusanPrintModal';
 import { formatRupiah } from '../../services/pembiayaanData';
 import { DataIndukSekolahTab } from './DataIndukSekolahTab';
 import { WhatsappKelulusanTab } from './WhatsappKelulusanTab';
+import { ManajemenTpaObservasiPanel } from './ManajemenTpaObservasiPanel';
 import { StudentSearchCombobox } from '../../components/StudentSearchCombobox';
 import { showAppAlert, showAppConfirm } from '../../components/AppDialogModal';
+import {
+  extractTesPotensiSummary,
+  buildCatatanAkademikOtomatis,
+  buildCatatanPsikotesOtomatis,
+} from '../../utils/tesPotensiSummary';
+import { CatatanRekomendasiAiBox } from '../../components/CatatanRekomendasiAiBox';
 import { 
   Users, 
   UserCheck, 
@@ -148,6 +155,7 @@ export const GuruDashboard: React.FC<Props> = ({
 
   const [savedSiswaResult, setSavedSiswaResult] = useState<ObservasiSiswaData | null>(null);
   const [previewSiswaModal, setPreviewSiswaModal] = useState<ObservasiSiswaData | null>(null);
+  const [tpaSyncTick, setTpaSyncTick] = useState<number>(0);
 
   const handleRefreshKategoriSheet = async () => {
     setIsRefreshingKategori(true);
@@ -201,6 +209,7 @@ export const GuruDashboard: React.FC<Props> = ({
       if (freshCategories && freshCategories.length > 0) {
         setPembiayaanCategories(freshCategories);
       }
+      setTpaSyncTick((t) => t + 1);
     };
 
     const handleSwitchTeam = (e: any) => {
@@ -210,10 +219,12 @@ export const GuruDashboard: React.FC<Props> = ({
     };
 
     window.addEventListener('spmb_db_updated', handleDbUpdate);
+    window.addEventListener('spmb_tpa_updated', handleDbUpdate);
     window.addEventListener('storage', handleDbUpdate);
     window.addEventListener('switch_guru_team', handleSwitchTeam);
     return () => {
       window.removeEventListener('spmb_db_updated', handleDbUpdate);
+      window.removeEventListener('spmb_tpa_updated', handleDbUpdate);
       window.removeEventListener('storage', handleDbUpdate);
       window.removeEventListener('switch_guru_team', handleSwitchTeam);
     };
@@ -302,6 +313,11 @@ export const GuruDashboard: React.FC<Props> = ({
     return students[selectedSiswaIndex] || students[0] || null;
   }, [students, selectedSiswaId, selectedSiswaIndex]);
 
+  const tesPotensiSummarySiswa = useMemo(() => {
+    const ws = currentStudentSiswa?.id ? gasService.getWawancaraSiswa(currentStudentSiswa.id) : null;
+    return extractTesPotensiSummary(ws);
+  }, [currentStudentSiswa?.id, tpaSyncTick]);
+
   // Pastikan setiap kali siswa yang sedang diuji berganti ID, form membaca data murid tersebut
   useEffect(() => {
     if (currentStudentSiswa?.id) {
@@ -371,6 +387,13 @@ export const GuruDashboard: React.FC<Props> = ({
   const loadExistingObservasiSiswa = (noPend: string) => {
     const existing = gasService.getObservasiSiswa(noPend);
     const existingLulus = gasService.getStatusKelulusan(noPend);
+    const wsTes = gasService.getWawancaraSiswa(noPend);
+    const tesSummary = extractTesPotensiSummary(wsTes);
+    const autoAkademik = tesSummary.hasAkademik ? tesSummary.nilaiAkademikTotal : '';
+    const autoCatatanAkademik = tesSummary.hasAkademik ? tesSummary.autoCatatanAkademik : '';
+    const autoPsikotes = tesSummary.hasPsikotes ? tesSummary.nilaiPsikotes : '';
+    const autoCatatanPsikotes = tesSummary.hasPsikotes ? tesSummary.autoCatatanPsikotes : '';
+
     if (currentUser?.namaSiswa) {
       setNamaPengujiSiswa(currentUser.namaSiswa);
     } else if (existing?.namaPenguji) {
@@ -384,10 +407,33 @@ export const GuruDashboard: React.FC<Props> = ({
       setCatatanTahfidz(existing.catatanTahfidz || '');
       setNilaiKarakterAdab(existing.nilaiKarakterAdab !== undefined && existing.nilaiKarakterAdab !== null ? existing.nilaiKarakterAdab : '');
       setCatatanKarakterAdab(existing.catatanKarakterAdab || '');
-      setNilaiAkademikDasar(existing.nilaiAkademikDasar !== undefined && existing.nilaiAkademikDasar !== null ? existing.nilaiAkademikDasar : '');
-      setCatatanAkademikDasar(existing.catatanAkademikDasar || '');
-      setNilaiPsikotes(existing.nilaiPsikotes !== undefined && existing.nilaiPsikotes !== null ? existing.nilaiPsikotes : '');
-      setCatatanPsikotes(existing.catatanPsikotes || '');
+
+      const resolvedAkademik =
+        existing.nilaiAkademikDasar !== undefined && existing.nilaiAkademikDasar !== null && existing.nilaiAkademikDasar > 0
+          ? existing.nilaiAkademikDasar
+          : autoAkademik;
+      const resolvedCatatanAkademik = existing.catatanAkademikDasar?.trim()
+        ? existing.catatanAkademikDasar
+        : autoCatatanAkademik ||
+          (typeof resolvedAkademik === 'number' && resolvedAkademik > 0
+            ? buildCatatanAkademikOtomatis({ nilaiTotal: resolvedAkademik })
+            : '');
+      setNilaiAkademikDasar(resolvedAkademik);
+      setCatatanAkademikDasar(resolvedCatatanAkademik);
+
+      const resolvedPsikotes =
+        existing.nilaiPsikotes !== undefined && existing.nilaiPsikotes !== null && existing.nilaiPsikotes > 0
+          ? existing.nilaiPsikotes
+          : autoPsikotes;
+      const resolvedCatatanPsikotes = existing.catatanPsikotes?.trim()
+        ? existing.catatanPsikotes
+        : autoCatatanPsikotes ||
+          (typeof resolvedPsikotes === 'number' && resolvedPsikotes > 0
+            ? buildCatatanPsikotesOtomatis({ nilaiPsikotes: resolvedPsikotes })
+            : '');
+      setNilaiPsikotes(resolvedPsikotes);
+      setCatatanPsikotes(resolvedCatatanPsikotes);
+
       setRekomendasiSiswa(existing.rekomendasi || '');
       setCatatanPengujiSiswa(existing.catatanPenguji || '');
       setTanggalMaksimalDaftarUlang(existing.tanggalMaksimalDaftarUlang || '');
@@ -411,10 +457,10 @@ export const GuruDashboard: React.FC<Props> = ({
       setCatatanTahfidz('');
       setNilaiKarakterAdab('');
       setCatatanKarakterAdab('');
-      setNilaiAkademikDasar('');
-      setCatatanAkademikDasar('');
-      setNilaiPsikotes('');
-      setCatatanPsikotes('');
+      setNilaiAkademikDasar(autoAkademik);
+      setCatatanAkademikDasar(autoCatatanAkademik);
+      setNilaiPsikotes(autoPsikotes);
+      setCatatanPsikotes(autoCatatanPsikotes);
       setRekomendasiSiswa(mappedRek);
       setCatatanPengujiSiswa(existingLulus.pesanPengumuman || '');
       setTanggalMaksimalDaftarUlang(existingLulus.jadwalDaftarUlang && existingLulus.jadwalDaftarUlang !== '-' ? existingLulus.jadwalDaftarUlang : '');
@@ -425,7 +471,7 @@ export const GuruDashboard: React.FC<Props> = ({
       );
       setKategoriPembiayaanSiswa(existingLulus.kategoriPembiayaan && existingLulus.kategoriPembiayaan !== '-' ? existingLulus.kategoriPembiayaan : '');
     } else {
-      // Benar-benar kosong di awal jika belum diisi dan belum ada di sheet observasi murid
+      // Kosong untuk Tahsin/Tahfidz/Adab, dan otomatis terisi nilai CBT Tes Potensi jika murid sudah mengerjakan
       setNilaiTahsin('');
       setCatatanTahsin('');
       setNilaiTahfidz('');
@@ -433,10 +479,10 @@ export const GuruDashboard: React.FC<Props> = ({
       setCatatanTahfidz('');
       setNilaiKarakterAdab('');
       setCatatanKarakterAdab('');
-      setNilaiAkademikDasar('');
-      setCatatanAkademikDasar('');
-      setNilaiPsikotes('');
-      setCatatanPsikotes('');
+      setNilaiAkademikDasar(autoAkademik);
+      setCatatanAkademikDasar(autoCatatanAkademik);
+      setNilaiPsikotes(autoPsikotes);
+      setCatatanPsikotes(autoCatatanPsikotes);
       setRekomendasiSiswa('');
       setCatatanPengujiSiswa('');
       setTanggalMaksimalDaftarUlang('');
@@ -570,7 +616,7 @@ export const GuruDashboard: React.FC<Props> = ({
       signedFromHpAt: hasGenuineTtdOrtu ? existing?.signedFromHpAt : undefined,
       status: existing?.status,
       pdfUrl: existing?.pdfUrl || '',
-      createdAt: existing?.createdAt || new Date().toISOString()
+      createdAt: existing?.createdAt ? formatDateTimeWib(existing.createdAt) : formatDateTimeWib()
     };
 
     // Buka modal pratinjau sebelum simpan
@@ -764,7 +810,7 @@ export const GuruDashboard: React.FC<Props> = ({
       tanggalBatasPengunduranDiri: rekomendasiSiswa === 'Tidak Diterima' ? '-' : (tanggalBatasPengunduranDiri.trim() || '-'),
       kategoriPembiayaan: rekomendasiSiswa === 'Tidak Diterima' ? '' : kategoriPembiayaanSiswa,
       rincianBiaya: (rekomendasiSiswa === 'Tidak Diterima' || !kategoriPembiayaanSiswa) ? undefined : gasService.getPembiayaanByCategory(kategoriPembiayaanSiswa),
-      createdAt: new Date().toISOString()
+      createdAt: formatDateTimeWib()
     };
 
     const res = await gasService.saveObservasiSiswa(payload);
@@ -1120,7 +1166,8 @@ export const GuruDashboard: React.FC<Props> = ({
               {/* Keterangan Status Wawancara Sebelumnya */}
               {currentStudentOrtu?.existingPdf && (() => {
                 const existingOrtuDoc = currentStudentOrtu ? (savedOrtuResult?.noPendaftaran === currentStudentOrtu.id ? savedOrtuResult : gasService.getHasilWawancaraOrtu(currentStudentOrtu.id)) : null;
-                const tanggalWawancaraText = existingOrtuDoc?.tanggalWawancara || (existingOrtuDoc?.createdAt ? new Date(existingOrtuDoc.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : '-');
+                const parsedCreatedDate = parseAnyDateObject(existingOrtuDoc?.createdAt);
+                const tanggalWawancaraText = existingOrtuDoc?.tanggalWawancara || (parsedCreatedDate ? parsedCreatedDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : '-');
                 const pewawancaraText = activePewawancaraName || existingOrtuDoc?.namaPewawancara || '-';
                 return (
                   <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 flex items-center gap-3 animate-in fade-in shadow-2xs">
@@ -1701,6 +1748,18 @@ export const GuruDashboard: React.FC<Props> = ({
 
           </div>
 
+          {/* PANEL MANAJEMEN SOAL TPA, JADWAL WAKTU BUKA/TUTUP, & SANKSI BLOKIR MURID MENCONTEK */}
+          <ManajemenTpaObservasiPanel
+            students={students}
+            activePengujiName={activePengujiName}
+            selectedStudentId={currentStudentSiswa?.id || ''}
+            onRefreshObservasi={() => {
+              if (currentStudentSiswa?.id) {
+                loadExistingObservasiSiswa(currentStudentSiswa.id);
+              }
+            }}
+          />
+
           {/* FORM PENILAIAN OBSERVASI SISWA */}
           <form onSubmit={handleSubmitObservasiSiswa} className="space-y-6">
             <div className="p-6 sm:p-8 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-6">
@@ -1789,7 +1848,7 @@ export const GuruDashboard: React.FC<Props> = ({
                 </div>
 
                 {/* 3. Karakter & Adab */}
-                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5 md:col-span-2">
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="font-bold text-slate-900 block">3. Karakter, Adab & Kesopanan</span>
@@ -1818,61 +1877,251 @@ export const GuruDashboard: React.FC<Props> = ({
                 </div>
 
                 {/* 4. Akademik Dasar */}
-                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
-                  <div className="flex items-center justify-between">
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 md:col-span-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <span className="font-bold text-slate-900 block">4. Akademik Dasar (Logika & Numerasi)</span>
-                      <span className="text-[11px] text-slate-500">Daya nalar logika, pemahaman bacaan, numerik</span>
+                      <span className="font-bold text-slate-900 block">4. Akademik Dasar (Logika &amp; Numerasi)</span>
+                      <span className="text-[11px] text-slate-500">Otomatis dari hasil Tes Akademik Murid · Nilai tetap dapat diedit penguji</span>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <label className="font-semibold text-slate-600">Skor:</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        placeholder="-"
-                        value={nilaiAkademikDasar}
-                        onChange={(e) => setNilaiAkademikDasar(e.target.value === '' ? '' : Number(e.target.value))}
-                        className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white font-bold text-center text-emerald-800"
-                      />
+                    <div className="flex items-center gap-2">
+                      {tesPotensiSummarySiswa.hasAkademik && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNilaiAkademikDasar(tesPotensiSummarySiswa.nilaiAkademikTotal);
+                            setCatatanAkademikDasar(tesPotensiSummarySiswa.autoCatatanAkademik);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold text-[11px] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                          title="Tarik ulang skor dan catatan otomatis dari hasil Tes Akademik murid"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>Sinkronkan dari Tes</span>
+                        </button>
+                      )}
+                      <div className="flex items-center gap-1.5">
+                        <label className="font-semibold text-slate-600">Skor:</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          placeholder="-"
+                          value={nilaiAkademikDasar}
+                          onChange={(e) => setNilaiAkademikDasar(e.target.value === '' ? '' : Number(e.target.value))}
+                          className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white font-bold text-center text-emerald-800 tabular-nums"
+                        />
+                      </div>
                     </div>
                   </div>
-                  <textarea
-                    rows={2}
-                    value={catatanAkademikDasar}
-                    onChange={(e) => setCatatanAkademikDasar(e.target.value)}
-                    placeholder="Catatan kemampuan problem solving / literasi..."
-                    className="w-full p-2.5 rounded-xl border border-slate-300 text-xs bg-white"
-                  />
+
+                  {/* Perincian Hasil Per Mata Pelajaran Akademik */}
+                  {tesPotensiSummarySiswa.hasAkademik ? (
+                    <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 border-b border-slate-100 pb-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-slate-900">Rincian Tes Akademik Sistem</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">
+                            Skor Sistem <strong className="text-emerald-700">{tesPotensiSummarySiswa.nilaiAkademikTotal}/100</strong>
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">
+                            Benar <strong className="text-slate-900">{tesPotensiSummarySiswa.totalBenarAkademik}/{tesPotensiSummarySiswa.totalSoalAkademik}</strong> soal
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-semibold text-slate-800">{tesPotensiSummarySiswa.kategoriAkademik}</span>
+                        </div>
+                        {typeof nilaiAkademikDasar === 'number' &&
+                          nilaiAkademikDasar !== tesPotensiSummarySiswa.nilaiAkademikTotal && (
+                            <span className="text-[11px] font-semibold text-amber-700">
+                              Skor telah disesuaikan manual
+                            </span>
+                          )}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {tesPotensiSummarySiswa.mapel.map((item) => (
+                          <div
+                            key={item.key}
+                            className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-semibold text-slate-700 truncate">
+                                {item.shortLabel}
+                              </div>
+                              <div className="text-[10px] text-slate-500 tabular-nums">
+                                Benar {item.benar}/{item.total}
+                              </div>
+                            </div>
+                            <span className="text-sm font-bold text-slate-900 tabular-nums shrink-0">
+                              {item.nilai}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="px-3 py-2 rounded-xl bg-white border border-dashed border-slate-300 text-[11px] text-slate-500">
+                      Murid belum mengerjakan Tes Akademik CBT. Skor &amp; rincian mata pelajaran akan terisi otomatis setelah tes diselesaikan, atau dapat diisi manual.
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        Catatan Akademik (Otomatis dari Sistem · Dapat Diedit)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetSkor =
+                            typeof nilaiAkademikDasar === 'number'
+                              ? nilaiAkademikDasar
+                              : tesPotensiSummarySiswa.hasAkademik
+                              ? tesPotensiSummarySiswa.nilaiAkademikTotal
+                              : null;
+                          if (targetSkor === null) return;
+                          setCatatanAkademikDasar(
+                            tesPotensiSummarySiswa.hasAkademik
+                              ? buildCatatanAkademikOtomatis({
+                                  nilaiTotal: targetSkor,
+                                  totalBenar: tesPotensiSummarySiswa.totalBenarAkademik,
+                                  totalSoal: tesPotensiSummarySiswa.totalSoalAkademik,
+                                  mapel: tesPotensiSummarySiswa.mapel,
+                                })
+                              : buildCatatanAkademikOtomatis({ nilaiTotal: targetSkor })
+                          );
+                        }}
+                        disabled={
+                          typeof nilaiAkademikDasar !== 'number' &&
+                          !tesPotensiSummarySiswa.hasAkademik
+                        }
+                        className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+                      >
+                        Buat Catatan Otomatis
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={catatanAkademikDasar}
+                      onChange={(e) => setCatatanAkademikDasar(e.target.value)}
+                      placeholder="Catatan otomatis hasil tes akademik (Matematika, B. Indonesia, IPA, B. Inggris)..."
+                      className="w-full p-2.5 rounded-xl border border-slate-300 text-xs bg-white leading-relaxed"
+                    />
+                  </div>
                 </div>
 
                 {/* 5. Psikotes */}
-                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5 md:col-span-2">
-                  <div className="flex items-center justify-between">
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 md:col-span-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="font-bold text-slate-900 block">5. Psikotes &amp; Potensi Belajar</span>
-                      <span className="text-[11px] text-slate-500">Kematangan belajar, daya tangkap, adaptasi sosial &amp; profil psikologis</span>
+                      <span className="text-[11px] text-slate-500">Otomatis dari hasil Tes Psikotes Murid · Nilai tetap dapat diedit penguji</span>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <label className="font-semibold text-slate-600">Skor:</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        placeholder="-"
-                        value={nilaiPsikotes}
-                        onChange={(e) => setNilaiPsikotes(e.target.value === '' ? '' : Number(e.target.value))}
-                        className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white font-bold text-center text-emerald-800"
-                      />
+                    <div className="flex items-center gap-2">
+                      {tesPotensiSummarySiswa.hasPsikotes && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNilaiPsikotes(tesPotensiSummarySiswa.nilaiPsikotes);
+                            setCatatanPsikotes(tesPotensiSummarySiswa.autoCatatanPsikotes);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold text-[11px] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                          title="Tarik ulang skor dan catatan otomatis dari hasil Psikotes murid"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>Sinkronkan dari Tes</span>
+                        </button>
+                      )}
+                      <div className="flex items-center gap-1.5">
+                        <label className="font-semibold text-slate-600">Skor:</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          placeholder="-"
+                          value={nilaiPsikotes}
+                          onChange={(e) => setNilaiPsikotes(e.target.value === '' ? '' : Number(e.target.value))}
+                          className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white font-bold text-center text-emerald-800 tabular-nums"
+                        />
+                      </div>
                     </div>
                   </div>
-                  <textarea
-                    rows={2}
-                    value={catatanPsikotes}
-                    onChange={(e) => setCatatanPsikotes(e.target.value)}
-                    placeholder="Catatan psikotes: konsentrasi, kematangan emosi, stabilitas belajar, kepribadian..."
-                    className="w-full p-2.5 rounded-xl border border-slate-300 text-xs bg-white"
-                  />
+
+                  {/* Ringkasan Hasil Psikotes Sistem */}
+                  {tesPotensiSummarySiswa.hasPsikotes ? (
+                    <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-slate-900">Rincian Psikotes Sistem</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">
+                          Skor Sistem <strong className="text-indigo-700">{tesPotensiSummarySiswa.nilaiPsikotes}/100</strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">
+                          Benar <strong className="text-slate-900">{tesPotensiSummarySiswa.benarPsikotes}/{tesPotensiSummarySiswa.totalSoalPsikotes}</strong> soal
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">
+                          Dijawab {tesPotensiSummarySiswa.dijawabPsikotes}/{tesPotensiSummarySiswa.totalSoalPsikotes}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-semibold text-slate-800">{tesPotensiSummarySiswa.kategoriPsikotes}</span>
+                      </div>
+                      {typeof nilaiPsikotes === 'number' &&
+                        nilaiPsikotes !== tesPotensiSummarySiswa.nilaiPsikotes && (
+                          <span className="text-[11px] font-semibold text-amber-700">
+                            Skor telah disesuaikan manual
+                          </span>
+                        )}
+                    </div>
+                  ) : (
+                    <div className="px-3 py-2 rounded-xl bg-white border border-dashed border-slate-300 text-[11px] text-slate-500">
+                      Murid belum mengerjakan Tes Psikotes CBT. Skor &amp; catatan akan terisi otomatis setelah tes diselesaikan, atau dapat diisi manual.
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        Catatan Psikotes (Otomatis dari Sistem · Dapat Diedit)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetSkor =
+                            typeof nilaiPsikotes === 'number'
+                              ? nilaiPsikotes
+                              : tesPotensiSummarySiswa.hasPsikotes
+                              ? tesPotensiSummarySiswa.nilaiPsikotes
+                              : null;
+                          if (targetSkor === null) return;
+                          setCatatanPsikotes(
+                            tesPotensiSummarySiswa.hasPsikotes
+                              ? buildCatatanPsikotesOtomatis({
+                                  nilaiPsikotes: targetSkor,
+                                  benarPsikotes: tesPotensiSummarySiswa.benarPsikotes,
+                                  totalSoalPsikotes: tesPotensiSummarySiswa.totalSoalPsikotes,
+                                })
+                              : buildCatatanPsikotesOtomatis({ nilaiPsikotes: targetSkor })
+                          );
+                        }}
+                        disabled={
+                          typeof nilaiPsikotes !== 'number' &&
+                          !tesPotensiSummarySiswa.hasPsikotes
+                        }
+                        className="text-[11px] font-semibold text-indigo-700 hover:text-indigo-900 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+                      >
+                        Buat Catatan Otomatis
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={catatanPsikotes}
+                      onChange={(e) => setCatatanPsikotes(e.target.value)}
+                      placeholder="Catatan otomatis hasil psikotes: daya nalar logika, konsentrasi, kematangan belajar..."
+                      className="w-full p-2.5 rounded-xl border border-slate-300 text-xs bg-white leading-relaxed"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1926,18 +2175,31 @@ export const GuruDashboard: React.FC<Props> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-800 mb-1">
-                  Catatan Khusus Penguji Murid:
-                </label>
-                <textarea
-                  rows={2}
-                  value={catatanPengujiSiswa}
-                  onChange={(e) => setCatatanPengujiSiswa(e.target.value)}
-                  placeholder="Catatan rekomendasi kelas khusus tahfidz/sains, minat bakat, hal yang perlu pembinaan..."
-                  className="w-full p-2.5 rounded-xl border border-slate-300 text-xs bg-white"
-                />
-              </div>
+              <CatatanRekomendasiAiBox
+                studentId={currentStudentSiswa?.id || ''}
+                value={catatanPengujiSiswa}
+                onChange={setCatatanPengujiSiswa}
+                assessmentInput={{
+                  namaSiswa: currentStudentSiswa?.nama || '',
+                  noPendaftaran: currentStudentSiswa?.id || '',
+                  asalSekolah: currentStudentSiswa?.sekolah || '',
+                  rekomendasi: rekomendasiSiswa,
+                  totalSkor: skorTotalSiswa,
+                  rataRata: rataRataSiswa,
+                  nilaiTahsin,
+                  catatanTahsin,
+                  nilaiTahfidz,
+                  juzDiuji,
+                  catatanTahfidz,
+                  nilaiKarakterAdab,
+                  catatanKarakterAdab,
+                  nilaiAkademikDasar,
+                  catatanAkademikDasar,
+                  nilaiPsikotes,
+                  catatanPsikotes,
+                  tesPotensiSummary: tesPotensiSummarySiswa,
+                }}
+              />
 
               {/* Menu Input Tanggal Daftar Ulang dan Batas Pengunduran Diri (Berdampingan dalam 1 Kotak) */}
               <div className={`p-4 sm:p-5 rounded-2xl border-2 space-y-3 shadow-xs transition ${
@@ -2232,7 +2494,7 @@ export const GuruDashboard: React.FC<Props> = ({
                           tanggalBatasPengunduranDiri: rekomendasiSiswa === 'Tidak Diterima' ? '-' : (tanggalBatasPengunduranDiri.trim() || '-'),
                           kategoriPembiayaan: rekomendasiSiswa === 'Tidak Diterima' ? '' : kategoriPembiayaanSiswa,
                           rincianBiaya: (rekomendasiSiswa === 'Tidak Diterima' || !kategoriPembiayaanSiswa) ? undefined : gasService.getPembiayaanByCategory(kategoriPembiayaanSiswa),
-                          createdAt: new Date().toISOString()
+                          createdAt: formatDateTimeWib()
                         });
                       }
                     }}
