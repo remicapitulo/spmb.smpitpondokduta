@@ -20,13 +20,8 @@ import { SiswaDashboard } from './pages/dashboard/SiswaDashboard';
 import { GuruDashboard } from './pages/dashboard/GuruDashboard';
 
 export default function App() {
-<<<<<<< HEAD
   // Kunci View Page Source dan shortcut Developer Tools; klik kanan tetap terbuka di luar halaman ujian
   useAntiInspectProtection({ strictExamMode: false, lockContextMenu: false });
-=======
-  // Kunci klik kanan, View Page Source, dan Developer Tools pada seluruh browser
-  useAntiInspectProtection({ strictExamMode: false });
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
 
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
     const saved = gasService.getCurrentUser();

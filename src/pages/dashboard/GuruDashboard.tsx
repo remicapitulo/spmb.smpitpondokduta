@@ -400,7 +400,6 @@ export const GuruDashboard: React.FC<Props> = ({
     const autoCatatanAkademik = tesSummary.hasAkademik ? tesSummary.autoCatatanAkademik : '';
     const autoPsikotes = tesSummary.hasPsikotes ? tesSummary.nilaiPsikotes : '';
     const autoCatatanPsikotes = tesSummary.hasPsikotes ? tesSummary.autoCatatanPsikotes : '';
-<<<<<<< HEAD
     const cbtMtk = tesSummary.hasAkademik
       ? (tesSummary.mapel.find((m) => m.key === 'Matematika')?.nilai ?? '')
       : '';
@@ -413,8 +412,6 @@ export const GuruDashboard: React.FC<Props> = ({
     const cbtBing = tesSummary.hasAkademik
       ? (tesSummary.mapel.find((m) => m.key === 'Bahasa Inggris')?.nilai ?? '')
       : '';
-=======
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
 
     if (currentUser?.namaSiswa) {
       setNamaPengujiSiswa(currentUser.namaSiswa);
@@ -430,7 +427,6 @@ export const GuruDashboard: React.FC<Props> = ({
       setNilaiKarakterAdab(existing.nilaiKarakterAdab !== undefined && existing.nilaiKarakterAdab !== null ? existing.nilaiKarakterAdab : '');
       setCatatanKarakterAdab(existing.catatanKarakterAdab || '');
 
-<<<<<<< HEAD
       const savedMtk = existing.nilaiMatematika ?? existing.rincianAkademik?.matematika;
       const savedIpa = existing.nilaiIpa ?? existing.rincianAkademik?.ipa;
       const savedBindo = existing.nilaiBahasaIndonesia ?? existing.rincianAkademik?.bahasaIndonesia;
@@ -441,8 +437,6 @@ export const GuruDashboard: React.FC<Props> = ({
       setNilaiBahasaIndonesia(typeof savedBindo === 'number' && !isNaN(savedBindo) ? savedBindo : cbtBindo);
       setNilaiBahasaInggris(typeof savedBing === 'number' && !isNaN(savedBing) ? savedBing : cbtBing);
 
-=======
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       const resolvedAkademik =
         existing.nilaiAkademikDasar !== undefined && existing.nilaiAkademikDasar !== null && existing.nilaiAkademikDasar > 0
           ? existing.nilaiAkademikDasar
@@ -494,13 +488,10 @@ export const GuruDashboard: React.FC<Props> = ({
       setCatatanKarakterAdab('');
       setNilaiAkademikDasar(autoAkademik);
       setCatatanAkademikDasar(autoCatatanAkademik);
-<<<<<<< HEAD
       setNilaiMatematika(cbtMtk);
       setNilaiIpa(cbtIpa);
       setNilaiBahasaIndonesia(cbtBindo);
       setNilaiBahasaInggris(cbtBing);
-=======
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       setNilaiPsikotes(autoPsikotes);
       setCatatanPsikotes(autoCatatanPsikotes);
       setRekomendasiSiswa(mappedRek);
@@ -523,13 +514,10 @@ export const GuruDashboard: React.FC<Props> = ({
       setCatatanKarakterAdab('');
       setNilaiAkademikDasar(autoAkademik);
       setCatatanAkademikDasar(autoCatatanAkademik);
-<<<<<<< HEAD
       setNilaiMatematika(cbtMtk);
       setNilaiIpa(cbtIpa);
       setNilaiBahasaIndonesia(cbtBindo);
       setNilaiBahasaInggris(cbtBing);
-=======
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       setNilaiPsikotes(autoPsikotes);
       setCatatanPsikotes(autoCatatanPsikotes);
       setRekomendasiSiswa('');
@@ -930,7 +918,6 @@ export const GuruDashboard: React.FC<Props> = ({
     // Refresh list sambil tetap mempertahankan murid yang sedang dipilih
     await loadStudentList(currentStudentOrtu?.id, savedSiswaId);
 
-<<<<<<< HEAD
     const hasDirectDrivePdf = Boolean(res.pdfUrl && res.pdfUrl.includes('/file/d/'));
     showAppAlert({
       title: 'Lembar Observasi Murid Tersimpan',
@@ -938,12 +925,6 @@ export const GuruDashboard: React.FC<Props> = ({
       subMessage: hasDirectDrivePdf
         ? `Status evaluasi, rincian 4 mapel akademik, dan link file PDF resmi Lembar Observasi untuk ${currentStudentSiswa.nama} (${savedSiswaId}) telah tersimpan ke Database & Google Drive.`
         : `Status evaluasi dan rincian 4 mapel akademik untuk ${currentStudentSiswa.nama} (${savedSiswaId}) telah disinkronkan ke Sheet Observasi & Sheet Kelulusan.`,
-=======
-    showAppAlert({
-      title: 'Lembar Observasi Murid Tersimpan',
-      message: res.message,
-      subMessage: `Status evaluasi dan rincian pembiayaan untuk ${currentStudentSiswa.nama} (${savedSiswaId}) telah disinkronkan ke Sheet Observasi & Sheet Kelulusan.`,
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       variant: 'success',
       confirmText: 'Selesai',
     });
@@ -2008,7 +1989,6 @@ export const GuruDashboard: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => {
-<<<<<<< HEAD
                             const mtkVal = tesPotensiSummarySiswa.mapel.find((m) => m.key === 'Matematika')?.nilai ?? '';
                             const ipaVal = tesPotensiSummarySiswa.mapel.find((m) => m.key === 'IPA')?.nilai ?? '';
                             const bindoVal = tesPotensiSummarySiswa.mapel.find((m) => m.key === 'Bahasa Indonesia')?.nilai ?? '';
@@ -2017,8 +1997,6 @@ export const GuruDashboard: React.FC<Props> = ({
                             setNilaiIpa(ipaVal);
                             setNilaiBahasaIndonesia(bindoVal);
                             setNilaiBahasaInggris(bingVal);
-=======
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                             setNilaiAkademikDasar(tesPotensiSummarySiswa.nilaiAkademikTotal);
                             setCatatanAkademikDasar(tesPotensiSummarySiswa.autoCatatanAkademik);
                           }}
@@ -2044,21 +2022,12 @@ export const GuruDashboard: React.FC<Props> = ({
                     </div>
                   </div>
 
-<<<<<<< HEAD
                   {/* Perincian Hasil Per Mata Pelajaran Akademik (Otomatis dari CBT · Dapat Diedit · Tersimpan di Database) */}
                   <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2.5">
                     {tesPotensiSummarySiswa.hasAkademik ? (
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 border-b border-slate-100 pb-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-bold text-slate-900">Rincian Tes Akademik (Tersimpan di Database)</span>
-=======
-                  {/* Perincian Hasil Per Mata Pelajaran Akademik */}
-                  {tesPotensiSummarySiswa.hasAkademik ? (
-                    <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 border-b border-slate-100 pb-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-bold text-slate-900">Rincian Tes Akademik Sistem</span>
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                           <span aria-hidden="true">·</span>
                           <span className="tabular-nums">
                             Skor Sistem <strong className="text-emerald-700">{tesPotensiSummarySiswa.nilaiAkademikTotal}/100</strong>
@@ -2077,7 +2046,6 @@ export const GuruDashboard: React.FC<Props> = ({
                             </span>
                           )}
                       </div>
-<<<<<<< HEAD
                     ) : (
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 border-b border-slate-100 pb-2">
                         <span className="font-semibold text-slate-700">Rincian Nilai per Mata Pelajaran (Tersimpan di Database)</span>
@@ -2122,35 +2090,6 @@ export const GuruDashboard: React.FC<Props> = ({
                       })}
                     </div>
                   </div>
-=======
-
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        {tesPotensiSummarySiswa.mapel.map((item) => (
-                          <div
-                            key={item.key}
-                            className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-[11px] font-semibold text-slate-700 truncate">
-                                {item.shortLabel}
-                              </div>
-                              <div className="text-[10px] text-slate-500 tabular-nums">
-                                Benar {item.benar}/{item.total}
-                              </div>
-                            </div>
-                            <span className="text-sm font-bold text-slate-900 tabular-nums shrink-0">
-                              {item.nilai}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="px-3 py-2 rounded-xl bg-white border border-dashed border-slate-300 text-[11px] text-slate-500">
-                      Murid belum mengerjakan Tes Akademik CBT. Skor &amp; rincian mata pelajaran akan terisi otomatis setelah tes diselesaikan, atau dapat diisi manual.
-                    </div>
-                  )}
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
 
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
@@ -2167,7 +2106,6 @@ export const GuruDashboard: React.FC<Props> = ({
                               ? tesPotensiSummarySiswa.nilaiAkademikTotal
                               : null;
                           if (targetSkor === null) return;
-<<<<<<< HEAD
                           const mapelForNote = [
                             { key: 'Matematika' as const, shortLabel: 'Matematika', val: nilaiMatematika },
                             { key: 'IPA' as const, shortLabel: 'IPA', val: nilaiIpa },
@@ -2193,15 +2131,6 @@ export const GuruDashboard: React.FC<Props> = ({
                                   totalBenar: tesPotensiSummarySiswa.hasAkademik ? tesPotensiSummarySiswa.totalBenarAkademik : undefined,
                                   totalSoal: tesPotensiSummarySiswa.hasAkademik ? tesPotensiSummarySiswa.totalSoalAkademik : undefined,
                                   mapel: mapelForNote,
-=======
-                          setCatatanAkademikDasar(
-                            tesPotensiSummarySiswa.hasAkademik
-                              ? buildCatatanAkademikOtomatis({
-                                  nilaiTotal: targetSkor,
-                                  totalBenar: tesPotensiSummarySiswa.totalBenarAkademik,
-                                  totalSoal: tesPotensiSummarySiswa.totalSoalAkademik,
-                                  mapel: tesPotensiSummarySiswa.mapel,
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                                 })
                               : buildCatatanAkademikOtomatis({ nilaiTotal: targetSkor })
                           );

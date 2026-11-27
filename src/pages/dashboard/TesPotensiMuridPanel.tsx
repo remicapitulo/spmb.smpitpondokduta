@@ -296,7 +296,6 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
   );
 
   // Evaluasi status jadwal waktu buka & tutup soal TPA
-<<<<<<< HEAD
   // Posisi default adalah TERKUNCI (NOT_SCHEDULED) hingga Admin/Pengawas mengatur & mengaktifkan waktu ujian
   const scheduleStatus = useMemo(() => {
     const openTime = jadwalTpa.waktuBuka ? new Date(jadwalTpa.waktuBuka).getTime() : 0;
@@ -312,36 +311,19 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
     if (!hasValidSchedule) {
       return {
         state: 'NOT_SCHEDULED' as const,
-=======
-  const scheduleStatus = useMemo(() => {
-    if (!jadwalTpa.aktif) {
-      return {
-        state: 'OPEN_UNLIMITED' as const,
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
         remainingMs: 0,
         untilOpenMs: 0,
       };
     }
-<<<<<<< HEAD
 
     if (nowMs < openTime) {
-=======
-    const openTime = jadwalTpa.waktuBuka ? new Date(jadwalTpa.waktuBuka).getTime() : 0;
-    const closeTime = jadwalTpa.waktuTutup ? new Date(jadwalTpa.waktuTutup).getTime() : 0;
-
-    if (openTime && !isNaN(openTime) && nowMs < openTime) {
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       return {
         state: 'BEFORE_OPEN' as const,
         remainingMs: 0,
         untilOpenMs: openTime - nowMs,
       };
     }
-<<<<<<< HEAD
     if (nowMs > closeTime) {
-=======
-    if (closeTime && !isNaN(closeTime) && nowMs > closeTime) {
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       return {
         state: 'CLOSED' as const,
         remainingMs: 0,
@@ -350,24 +332,16 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
     }
     return {
       state: 'OPEN_COUNTDOWN' as const,
-<<<<<<< HEAD
       remainingMs: Math.max(0, closeTime - nowMs),
-=======
-      remainingMs: closeTime && !isNaN(closeTime) ? Math.max(0, closeTime - nowMs) : 0,
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       untilOpenMs: 0,
     };
   }, [jadwalTpa, nowMs]);
 
   const isBlockedBySanction = Boolean(wawancaraSiswaForm.isBlockedTpa);
   const isLockedBySchedule =
-<<<<<<< HEAD
     scheduleStatus.state === 'NOT_SCHEDULED' ||
     scheduleStatus.state === 'BEFORE_OPEN' ||
     scheduleStatus.state === 'CLOSED';
-=======
-    scheduleStatus.state === 'BEFORE_OPEN' || scheduleStatus.state === 'CLOSED';
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
   const isAnsweringDisabled = isBlockedBySanction || isLockedBySchedule;
 
   // Daftar soal aktif sesuai Kelompok & Sub-Mapel yang dipilih
@@ -574,14 +548,9 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
     ]
   );
 
-<<<<<<< HEAD
   // Kunci klik kanan khusus pada halaman ujian, serta kunci ketat View Source, DevTools, Copy/Paste/Cut/Print selama ujian aktif
   useAntiInspectProtection({
     lockContextMenu: true,
-=======
-  // Kunci ketat View Source, DevTools, Copy/Paste/Cut/Print selama mode ujian aktif
-  useAntiInspectProtection({
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
     strictExamMode: isExamStarted,
     onViolation: isExamStarted ? triggerLockdownViolation : undefined,
   });
@@ -1135,7 +1104,6 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
   if (!isExamStarted) {
     return (
       <div className="space-y-5">
-<<<<<<< HEAD
         {/* Banner Status Jadwal Ujian (Selalu Tampil) */}
         <div
           className={`p-4 sm:p-5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
@@ -1249,102 +1217,6 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
               {scheduleStatus.state === 'NOT_SCHEDULED'
                 ? 'Soal Tes Potensi Akademik (Matematika, IPA, Bahasa Indonesia, Bahasa Inggris) dan Psikotes secara default berada dalam posisi terkunci. Murid baru dapat memulai ujian setelah Admin atau Pengawas Observasi Murid mengatur dan mengaktifkan jadwal waktu pengerjaan.'
                 : scheduleStatus.state === 'BEFORE_OPEN'
-=======
-        {/* Banner Jadwal Jika Aktif */}
-        {jadwalTpa.aktif && (
-          <div
-            className={`p-4 sm:p-5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-              scheduleStatus.state === 'OPEN_COUNTDOWN'
-                ? scheduleStatus.remainingMs > 0 && scheduleStatus.remainingMs <= 5 * 60 * 1000
-                  ? 'bg-rose-950 text-white border-rose-700'
-                  : 'bg-slate-900 text-white border-slate-800'
-                : scheduleStatus.state === 'BEFORE_OPEN'
-                ? 'bg-amber-50 text-amber-950 border-amber-300'
-                : 'bg-rose-50 text-rose-950 border-rose-300'
-            }`}
-          >
-            <div className="flex items-start sm:items-center gap-3.5">
-              <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                  scheduleStatus.state === 'OPEN_COUNTDOWN'
-                    ? 'bg-white/10 text-emerald-300'
-                    : scheduleStatus.state === 'BEFORE_OPEN'
-                    ? 'bg-amber-200/70 text-amber-800'
-                    : 'bg-rose-200/70 text-rose-800'
-                }`}
-              >
-                <Clock className="w-5 h-5" />
-              </div>
-              <div className="space-y-0.5">
-                <div className="text-sm font-bold flex items-center gap-2">
-                  <CalendarClock className="w-4 h-4 opacity-75 shrink-0" />
-                  <span>
-                    {scheduleStatus.state === 'OPEN_COUNTDOWN' && 'Waktu Ujian Sedang Berlangsung'}
-                    {scheduleStatus.state === 'BEFORE_OPEN' &&
-                      'Soal Tes Potensi Belum Dibuka oleh Penguji'}
-                    {scheduleStatus.state === 'CLOSED' &&
-                      'Waktu Pengerjaan Soal Tes Potensi Telah Ditutup'}
-                  </span>
-                </div>
-                <div className="text-xs opacity-80">
-                  Dibuka:{' '}
-                  <strong className="font-semibold">
-                    {jadwalTpa.waktuBuka
-                      ? new Date(jadwalTpa.waktuBuka).toLocaleString('id-ID')
-                      : '-'}
-                  </strong>{' '}
-                  · Ditutup:{' '}
-                  <strong className="font-semibold">
-                    {jadwalTpa.waktuTutup
-                      ? new Date(jadwalTpa.waktuTutup).toLocaleString('id-ID')
-                      : '-'}
-                  </strong>
-                </div>
-              </div>
-            </div>
-
-            <div className="shrink-0 text-left sm:text-right">
-              {scheduleStatus.state === 'OPEN_COUNTDOWN' && (
-                <div className="px-4 py-2 rounded-xl bg-white/10 border border-white/15">
-                  <div className="text-[11px] font-medium text-emerald-300">
-                    Estimasi Sisa Waktu
-                  </div>
-                  <div className="text-lg sm:text-xl font-bold font-mono tabular-nums tracking-wide text-white">
-                    {formatDurationMs(scheduleStatus.remainingMs)}
-                  </div>
-                </div>
-              )}
-              {scheduleStatus.state === 'BEFORE_OPEN' && (
-                <div className="px-4 py-2 rounded-xl bg-amber-100 border border-amber-300">
-                  <div className="text-[11px] font-medium text-amber-800">Dibuka Dalam</div>
-                  <div className="text-lg font-bold font-mono tabular-nums text-amber-950">
-                    {formatDurationMs(scheduleStatus.untilOpenMs)}
-                  </div>
-                </div>
-              )}
-              {scheduleStatus.state === 'CLOSED' && (
-                <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">
-                  <Lock className="w-4 h-4" />
-                  <span>Waktu Habis</span>
-                </span>
-              )}
-            </div>
-          </div>
-        )}
-
-        {isLockedBySchedule ? (
-          <div className="p-8 rounded-2xl bg-white border border-amber-300 text-center space-y-3">
-            <div className="w-12 h-12 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
-              <Lock className="w-6 h-6" />
-            </div>
-            <h4 className="text-base font-bold text-slate-900">
-              {scheduleStatus.state === 'BEFORE_OPEN'
-                ? 'Soal Tes Potensi Belum Dapat Diakses'
-                : 'Waktu Pengerjaan Soal Telah Berakhir'}
-            </h4>
-            <p className="text-xs text-slate-600 max-w-xl mx-auto leading-relaxed">
-              {scheduleStatus.state === 'BEFORE_OPEN'
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                 ? `Halaman soal akan otomatis terbuka pada ${new Date(
                     jadwalTpa.waktuBuka
                   ).toLocaleString('id-ID')}. Pastikan Ananda sudah siap sebelum waktu dimulai.`
@@ -1748,7 +1620,6 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
         </div>
       </div>
 
-<<<<<<< HEAD
       {/* JIKA SOAL BELUM DIJADWALKAN, BELUM DIBUKA, ATAU SUDAH DITUTUP BERDASARKAN JADWAL */}
       {isLockedBySchedule ? (
         <div className="p-8 rounded-2xl bg-white border border-rose-300 text-center space-y-4">
@@ -1759,33 +1630,18 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
             {scheduleStatus.state === 'NOT_SCHEDULED'
               ? 'Soal Tes Potensi Murid Telah Dikunci oleh Pengawas'
               : scheduleStatus.state === 'BEFORE_OPEN'
-=======
-      {/* JIKA SOAL BELUM DIBUKA ATAU SUDAH DITUTUP BERDASARKAN JADWAL */}
-      {isLockedBySchedule ? (
-        <div className="p-8 rounded-2xl bg-white border border-amber-300 text-center space-y-3">
-          <div className="w-12 h-12 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
-            <Lock className="w-6 h-6" />
-          </div>
-          <h4 className="text-base font-bold text-slate-900">
-            {scheduleStatus.state === 'BEFORE_OPEN'
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
               ? 'Soal Tes Potensi Belum Dapat Diakses'
               : 'Waktu Pengerjaan Soal Telah Berakhir'}
           </h4>
           <p className="text-xs text-slate-600 max-w-xl mx-auto leading-relaxed">
-<<<<<<< HEAD
             {scheduleStatus.state === 'NOT_SCHEDULED'
               ? 'Pengawas ujian telah mengunci akses soal Tes Potensi Murid. Silakan klik tombol di bawah untuk menyimpan jawaban terakhir dan keluar dari layar ujian.'
               : scheduleStatus.state === 'BEFORE_OPEN'
-=======
-            {scheduleStatus.state === 'BEFORE_OPEN'
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
               ? `Halaman soal akan otomatis terbuka pada ${new Date(
                   jadwalTpa.waktuBuka
                 ).toLocaleString('id-ID')}. Pastikan Ananda sudah siap sebelum waktu dimulai.`
               : `Batas waktu pengerjaan soal telah berakhir pada ${new Date(
                   jadwalTpa.waktuTutup
-<<<<<<< HEAD
                 ).toLocaleString('id-ID')}. Silakan klik tombol di bawah untuk menyerahkan jawaban terakhir Ananda.`}
           </p>
           <div className="pt-1">
@@ -1799,10 +1655,6 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
               <span>{saving ? 'Menyimpan...' : 'Simpan Jawaban & Keluar'}</span>
             </button>
           </div>
-=======
-                ).toLocaleString('id-ID')}. Silakan klik tombol Simpan di atas untuk menyerahkan jawaban terakhir Ananda.`}
-          </p>
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
         </div>
       ) : (
         <>

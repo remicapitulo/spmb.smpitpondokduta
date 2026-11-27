@@ -193,7 +193,6 @@ export const ObservasiSiswaPage: React.FC<Props> = ({ onOpenGasConfig }) => {
       setNilaiKarakterAdab(existing.nilaiKarakterAdab !== undefined && existing.nilaiKarakterAdab !== null ? existing.nilaiKarakterAdab : '');
       setCatatanKarakterAdab(existing.catatanKarakterAdab || '');
 
-<<<<<<< HEAD
       const savedMtk = existing.nilaiMatematika ?? existing.rincianAkademik?.matematika;
       const savedIpa = existing.nilaiIpa ?? existing.rincianAkademik?.ipa;
       const savedBindo = existing.nilaiBahasaIndonesia ?? existing.rincianAkademik?.bahasaIndonesia;
@@ -204,8 +203,6 @@ export const ObservasiSiswaPage: React.FC<Props> = ({ onOpenGasConfig }) => {
       setNilaiBahasaIndonesia(typeof savedBindo === 'number' && !isNaN(savedBindo) ? savedBindo : cbtBindo);
       setNilaiBahasaInggris(typeof savedBing === 'number' && !isNaN(savedBing) ? savedBing : cbtBing);
 
-=======
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       const hasExistingAkademik = existing.nilaiAkademikDasar !== undefined && existing.nilaiAkademikDasar !== null;
       const resolvedAkademik = hasExistingAkademik
         ? existing.nilaiAkademikDasar
@@ -260,13 +257,10 @@ export const ObservasiSiswaPage: React.FC<Props> = ({ onOpenGasConfig }) => {
       setCatatanTahfidz('');
       setNilaiKarakterAdab('');
       setCatatanKarakterAdab('');
-<<<<<<< HEAD
       setNilaiMatematika(cbtMtk);
       setNilaiIpa(cbtIpa);
       setNilaiBahasaIndonesia(cbtBindo);
       setNilaiBahasaInggris(cbtBing);
-=======
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       setNilaiAkademikDasar(tpaSummary.hasAkademik ? tpaSummary.nilaiAkademikTotal : '');
       setCatatanAkademikDasar(tpaSummary.hasAkademik ? tpaSummary.autoCatatanAkademik : '');
       setNilaiPsikotes(tpaSummary.hasPsikotes ? tpaSummary.nilaiPsikotes : '');
@@ -424,7 +418,6 @@ export const ObservasiSiswaPage: React.FC<Props> = ({ onOpenGasConfig }) => {
     selectedStudentIdRef.current = savedId;
     setSelectedStudentId(savedId);
 
-<<<<<<< HEAD
     // Hasilkan PDF Lembar Observasi Resmi (identik dengan pratinjau/unduhan resmi) lalu unggah ke Drive & tautkan pada kolom Link PDF
     let pdfBase64 = '';
     let imgBase64 = '';
@@ -447,14 +440,6 @@ export const ObservasiSiswaPage: React.FC<Props> = ({ onOpenGasConfig }) => {
         : `Hasil observasi siswa ${currentStudent.nama} (${savedId}) beserta rincian 4 mapel akademik & pembiayaan berhasil disimpan!`
     );
     setTimeout(() => setSaveSuccessMsg(''), 5000);
-=======
-    const res = await gasService.saveObservasiSiswa(dataPayload);
-    setSaving(false);
-    setSavedSiswaResult(res.data);
-    await loadStudentList(savedId);
-    setSaveSuccessMsg(`Hasil observasi siswa ${currentStudent.nama} (${savedId}) beserta rincian pembiayaan berhasil disimpan!`);
-    setTimeout(() => setSaveSuccessMsg(''), 4000);
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
   };
 
   return (
@@ -727,7 +712,6 @@ export const ObservasiSiswaPage: React.FC<Props> = ({ onOpenGasConfig }) => {
                       <button
                         type="button"
                         onClick={() => {
-<<<<<<< HEAD
                           const mtkVal = tesPotensiSummary.mapel.find((m) => m.key === 'Matematika')?.nilai ?? '';
                           const ipaVal = tesPotensiSummary.mapel.find((m) => m.key === 'IPA')?.nilai ?? '';
                           const bindoVal = tesPotensiSummary.mapel.find((m) => m.key === 'Bahasa Indonesia')?.nilai ?? '';
@@ -736,8 +720,6 @@ export const ObservasiSiswaPage: React.FC<Props> = ({ onOpenGasConfig }) => {
                           setNilaiIpa(ipaVal);
                           setNilaiBahasaIndonesia(bindoVal);
                           setNilaiBahasaInggris(bingVal);
-=======
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                           setNilaiAkademikDasar(tesPotensiSummary.nilaiAkademikTotal);
                           setCatatanAkademikDasar(tesPotensiSummary.autoCatatanAkademik);
                         }}
@@ -763,21 +745,12 @@ export const ObservasiSiswaPage: React.FC<Props> = ({ onOpenGasConfig }) => {
                   </div>
                 </div>
 
-<<<<<<< HEAD
                 {/* Perincian Hasil Per Mata Pelajaran Akademik (Otomatis dari CBT · Dapat Diedit · Tersimpan di Database) */}
                 <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2.5">
                   {tesPotensiSummary.hasAkademik ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 border-b border-slate-100 pb-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-slate-900">Rincian Tes Akademik (Tersimpan di Database)</span>
-=======
-                {/* Perincian Hasil Per Mata Pelajaran Akademik */}
-                {tesPotensiSummary.hasAkademik ? (
-                  <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 border-b border-slate-100 pb-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-slate-900">Rincian Tes Akademik Sistem</span>
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                         <span aria-hidden="true">·</span>
                         <span className="tabular-nums">
                           Skor Sistem <strong className="text-emerald-700">{tesPotensiSummary.nilaiAkademikTotal}/100</strong>
@@ -796,7 +769,6 @@ export const ObservasiSiswaPage: React.FC<Props> = ({ onOpenGasConfig }) => {
                           </span>
                         )}
                     </div>
-<<<<<<< HEAD
                   ) : (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 border-b border-slate-100 pb-2">
                       <span className="font-semibold text-slate-700">Rincian Nilai per Mata Pelajaran (Tersimpan di Database)</span>
@@ -841,34 +813,6 @@ export const ObservasiSiswaPage: React.FC<Props> = ({ onOpenGasConfig }) => {
                     })}
                   </div>
                 </div>
-=======
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {tesPotensiSummary.mapel.map((item) => (
-                        <div
-                          key={item.key}
-                          className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-[11px] font-semibold text-slate-700 truncate">
-                              {item.shortLabel}
-                            </div>
-                            <div className="text-[10px] text-slate-500 tabular-nums">
-                              Benar {item.benar}/{item.total}
-                            </div>
-                          </div>
-                          <span className="text-sm font-bold text-slate-900 tabular-nums shrink-0">
-                            {item.nilai}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="px-3 py-2 rounded-xl bg-white border border-dashed border-slate-300 text-[11px] text-slate-500">
-                    Murid belum mengerjakan Tes Akademik CBT. Skor &amp; rincian mata pelajaran akan terisi otomatis setelah tes diselesaikan, atau dapat diisi manual.
-                  </div>
-                )}
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
 
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-2">
@@ -885,7 +829,6 @@ export const ObservasiSiswaPage: React.FC<Props> = ({ onOpenGasConfig }) => {
                             ? tesPotensiSummary.nilaiAkademikTotal
                             : null;
                         if (targetSkor === null) return;
-<<<<<<< HEAD
                         const mapelForNote = [
                           { key: 'Matematika' as const, shortLabel: 'Matematika', val: nilaiMatematika },
                           { key: 'IPA' as const, shortLabel: 'IPA', val: nilaiIpa },
@@ -911,15 +854,6 @@ export const ObservasiSiswaPage: React.FC<Props> = ({ onOpenGasConfig }) => {
                                 totalBenar: tesPotensiSummary.hasAkademik ? tesPotensiSummary.totalBenarAkademik : undefined,
                                 totalSoal: tesPotensiSummary.hasAkademik ? tesPotensiSummary.totalSoalAkademik : undefined,
                                 mapel: mapelForNote,
-=======
-                        setCatatanAkademikDasar(
-                          tesPotensiSummary.hasAkademik
-                            ? buildCatatanAkademikOtomatis({
-                                nilaiTotal: targetSkor,
-                                totalBenar: tesPotensiSummary.totalBenarAkademik,
-                                totalSoal: tesPotensiSummary.totalSoalAkademik,
-                                mapel: tesPotensiSummary.mapel,
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                               })
                             : buildCatatanAkademikOtomatis({ nilaiTotal: targetSkor })
                         );

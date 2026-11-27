@@ -2781,11 +2781,7 @@ export const gasService = {
       tanggalBatasPengunduranDiri: data.rekomendasi === 'Tidak Diterima' ? '-' : resolvedBatasUndurDiri,
       kategoriPembiayaan: resolvedKategori,
       rincianBiaya: resolvedRincian,
-<<<<<<< HEAD
       pdfUrl,
-=======
-      pdfUrl: pdfUrl,
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       createdAt: data.createdAt ? formatDateTimeWib(data.createdAt) : formatDateTimeWib()
     };
 

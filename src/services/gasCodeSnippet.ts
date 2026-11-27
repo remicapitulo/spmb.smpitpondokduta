@@ -2147,7 +2147,6 @@ function syncAllLocalToSheet(payload) {
         obs.rataRata || 0,
         obs.rekomendasi || "Diterima",
         obs.catatanPenguji || "",
-<<<<<<< HEAD
         cleanPdfUrl,
         safeJsonRecordString(obs),
         nMtk,
@@ -2156,10 +2155,6 @@ function syncAllLocalToSheet(payload) {
         nBing,
         obs.nilaiPsikotes !== undefined && obs.nilaiPsikotes !== null ? obs.nilaiPsikotes : "",
         obs.catatanPsikotes || ""
-=======
-        obs.pdfUrl || "",
-        safeJsonRecordString(obs)
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       ], 2);
     });
   }
@@ -2784,7 +2779,6 @@ function createPDFTemplate(data, dateStr) {
     '</div>' +
     '<div class="pdf-footnote">Hasil Wawancara OTM SPMB SMPIT Pondok Duta TP 2027/2028 &bull; ' + (data.namaSiswa || "-") + ' (' + (data.idSiswa || "-") + ') &bull; Sah terverifikasi digital.</div>' +
     '</body></html>';
-<<<<<<< HEAD
 }
 
 function createObservasiSiswaPDFTemplate(data, dateStr) {
@@ -2844,8 +2838,6 @@ function createObservasiSiswaPDFTemplate(data, dateStr) {
     '<div class="rekom-box"><b>Catatan Rekomendasi (HRD Pendidikan &bull; Psikolog Pendidikan &bull; Pakar Akademisi):</b><div style="margin-top:4px;">' + catatanRekomHtml + '</div></div>' +
     '<div class="footer"><b>Depok, ' + (data.tanggalObservasi || dateStr) + '</b><br/>Tim Penguji SPMB SMPIT Pondok Duta</div>' +
     '</body></html>';
-=======
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
 }
 
 function processObservasiSiswa(data) {
@@ -2929,7 +2921,6 @@ function processObservasiSiswa(data) {
     data.rataRata || 0,
     data.rekomendasi || "Diterima",
     data.catatanPenguji || "",
-<<<<<<< HEAD
     pdfUrl,
     safeJsonRecordString(cleanDataForJson),
     nMtk,
@@ -2938,10 +2929,6 @@ function processObservasiSiswa(data) {
     nBing,
     nPsikotes,
     data.catatanPsikotes || ""
-=======
-    data.pdfUrl || "",
-    safeJsonRecordString(data)
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
   ], 2);
 
   const lulusSheet = ss.getSheetByName(SHEET_KELULUSAN);

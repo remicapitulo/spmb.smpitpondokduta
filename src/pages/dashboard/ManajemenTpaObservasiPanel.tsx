@@ -106,7 +106,6 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
     };
   }, []);
 
-<<<<<<< HEAD
   // Hitung status waktu real-time (Default: TERKUNCI hingga Admin mengatur & mengaktifkan jadwal waktu)
   const liveCountdownInfo = useMemo(() => {
     const openMs = jadwal.waktuBuka ? new Date(jadwal.waktuBuka).getTime() : 0;
@@ -139,33 +138,6 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
       label: 'Ujian Terbuka — Estimasi Waktu Tersisa di Layar Siswa',
       ms: Math.max(0, closeMs - nowMs),
       status: 'OPEN' as const,
-=======
-  // Hitung status waktu real-time
-  const liveCountdownInfo = useMemo(() => {
-    if (!jadwal.aktif) {
-      return { label: 'Jadwal Tidak Dibatasi (Soal Selalu Terbuka)', ms: 0, status: 'IDLE' };
-    }
-    const openMs = jadwal.waktuBuka ? new Date(jadwal.waktuBuka).getTime() : 0;
-    const closeMs = jadwal.waktuTutup ? new Date(jadwal.waktuTutup).getTime() : 0;
-    if (openMs && nowMs < openMs) {
-      return {
-        label: 'Menunggu Waktu Buka',
-        ms: openMs - nowMs,
-        status: 'BEFORE',
-      };
-    }
-    if (closeMs && nowMs > closeMs) {
-      return {
-        label: 'Waktu Pengerjaan Telah Ditutup',
-        ms: 0,
-        status: 'CLOSED',
-      };
-    }
-    return {
-      label: 'Sedang Berlangsung — Estimasi Waktu Tersisa di Layar Siswa',
-      ms: closeMs ? Math.max(0, closeMs - nowMs) : 0,
-      status: 'OPEN',
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
     };
   }, [jadwal, nowMs]);
 
@@ -174,12 +146,8 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
     if (jadwal.aktif && (!jadwal.waktuBuka || !jadwal.waktuTutup)) {
       showAppAlert({
         title: 'Waktu Buka & Tutup Wajib Diisi',
-<<<<<<< HEAD
         message:
           'Untuk membuka akses soal TPA kepada murid, silakan isi Tanggal & Jam Waktu Dibuka serta Waktu Ditutup terlebih dahulu.',
-=======
-        message: 'Silakan tentukan tanggal dan jam Waktu Dibuka serta Waktu Ditutup terlebih dahulu.',
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
         variant: 'warning',
       });
       return;
@@ -197,16 +165,11 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
     }
     saveJadwalTesPotensi(jadwal);
     showAppAlert({
-<<<<<<< HEAD
       title: jadwal.aktif ? 'Jadwal Ujian TPA Diaktifkan' : 'Soal TPA Dikunci Kembali',
-=======
-      title: 'Jadwal Waktu Soal TPA Disimpan',
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       message: jadwal.aktif
         ? `Soal TPA dijadwalkan buka pada ${new Date(jadwal.waktuBuka).toLocaleString(
             'id-ID'
           )} dan tutup pada ${new Date(jadwal.waktuTutup).toLocaleString('id-ID')}.`
-<<<<<<< HEAD
         : 'Akses pengerjaan soal TPA kini berada pada posisi Terkunci. Murid tidak dapat mengerjakan soal hingga pengawas mengatur dan mengaktifkan kembali jadwal waktu.',
       subMessage: jadwal.aktif
         ? 'Hitung mundur estimasi waktu tersisa langsung tampil secara real-time di layar siswa.'
@@ -227,11 +190,6 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
       message:
         'Akses soal Tes Potensi Murid telah dikunci. Murid tidak dapat melihat maupun mengerjakan soal hingga jadwal dibuka kembali oleh pengawas.',
       variant: 'warning',
-=======
-        : 'Pembatasan waktu soal TPA dinonaktifkan (soal dapat diakses kapan saja).',
-      subMessage: 'Hitung mundur estimasi waktu tersisa langsung tampil secara real-time di layar siswa.',
-      variant: 'success',
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
     });
   };
 
@@ -248,11 +206,7 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
     saveJadwalTesPotensi(nextCfg);
     showAppAlert({
       title: `Ujian TPA Dibuka (${minutes} Menit)`,
-<<<<<<< HEAD
       message: `Soal TPA telah dibuka mulai sekarang dan akan otomatis terkunci kembali dalam ${minutes} menit.`,
-=======
-      message: `Soal TPA telah dibuka mulai sekarang dan akan otomatis tertutup dalam ${minutes} menit.`,
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       subMessage: 'Layar siswa kini menampilkan hitung mundur waktu tersisa secara langsung.',
       variant: 'success',
     });
@@ -600,21 +554,13 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
         <div className="space-y-5 text-xs">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             <div className="lg:col-span-7 p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
-<<<<<<< HEAD
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-=======
-              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                 <div>
                   <h4 className="text-sm font-black text-slate-900">
                     Pengaturan Waktu Buka &amp; Tutup Soal TPA
                   </h4>
                   <p className="text-[11px] text-slate-500">
-<<<<<<< HEAD
                     Posisi default soal TPA adalah <strong>Terkunci</strong>. Murid hanya dapat mengerjakan soal setelah jadwal diatur dan diaktifkan.
-=======
-                    Tentukan kapan soal mulai dapat diakses dan kapan otomatis ditutup.
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                   </p>
                 </div>
                 <label className="inline-flex items-center gap-2 cursor-pointer select-none">
@@ -624,13 +570,9 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
                     onChange={(e) => setJadwal({ ...jadwal, aktif: e.target.checked })}
                     className="w-4 h-4 rounded text-indigo-600"
                   />
-<<<<<<< HEAD
                   <span className="font-extrabold text-indigo-950">
                     {jadwal.aktif ? 'Jadwal Ujian Aktif (Dibuka)' : 'Aktifkan & Buka Jadwal Waktu'}
                   </span>
-=======
-                  <span className="font-extrabold text-indigo-950">Aktifkan Jadwal Waktu</span>
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                 </label>
               </div>
 
@@ -642,11 +584,7 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
                   <input
                     type="datetime-local"
                     value={jadwal.waktuBuka}
-<<<<<<< HEAD
                     onChange={(e) => setJadwal({ ...jadwal, waktuBuka: e.target.value, aktif: true })}
-=======
-                    onChange={(e) => setJadwal({ ...jadwal, waktuBuka: e.target.value })}
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                     className="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800"
                   />
                 </div>
@@ -658,21 +596,13 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
                   <input
                     type="datetime-local"
                     value={jadwal.waktuTutup}
-<<<<<<< HEAD
                     onChange={(e) => setJadwal({ ...jadwal, waktuTutup: e.target.value, aktif: true })}
-=======
-                    onChange={(e) => setJadwal({ ...jadwal, waktuTutup: e.target.value })}
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                     className="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800"
                   />
                 </div>
               </div>
 
-<<<<<<< HEAD
               {/* Tombol Preset Durasi Cepat & Kunci Kembali */}
-=======
-              {/* Tombol Preset Durasi Cepat */}
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
               <div className="space-y-1.5 pt-1">
                 <span className="block text-[11px] font-bold text-slate-500">
                   Atau Buka Ujian Sekarang dengan Durasi Cepat:
@@ -705,7 +635,6 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
                 </div>
               </div>
 
-<<<<<<< HEAD
               <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
@@ -716,9 +645,6 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
                   <span>Kunci Soal TPA Sekarang</span>
                 </button>
 
-=======
-              <div className="pt-2 flex justify-end">
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                 <button
                   type="button"
                   onClick={handleSaveJadwal}
@@ -732,7 +658,6 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
 
             {/* Pratinjau Hitung Mundur yang Tampil di Layar Siswa */}
             <div className="lg:col-span-5 p-5 rounded-2xl bg-gradient-to-br from-slate-900 via-indigo-950 to-emerald-950 text-white space-y-4">
-<<<<<<< HEAD
               <div className="flex items-center justify-between gap-2 text-emerald-300 text-[11px] font-black uppercase tracking-wider">
                 <div className="flex items-center gap-2">
                   <CalendarClock className="w-4 h-4" />
@@ -748,32 +673,21 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
                     TERKUNCI
                   </span>
                 )}
-=======
-              <div className="flex items-center gap-2 text-emerald-300 text-[11px] font-black uppercase tracking-wider">
-                <CalendarClock className="w-4 h-4" />
-                <span>Pratinjau Tampilan Waktu di Layar Siswa</span>
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
               </div>
 
               <div className="p-4 rounded-2xl bg-black/30 border border-white/15 space-y-1">
                 <div className="text-[11px] text-slate-300">{liveCountdownInfo.label}</div>
-<<<<<<< HEAD
                 <div className="text-xl sm:text-2xl font-black font-mono tracking-wider text-white tabular-nums">
                   {liveCountdownInfo.status === 'OPEN' || liveCountdownInfo.status === 'BEFORE'
                     ? formatDurationMs(liveCountdownInfo.ms)
                     : liveCountdownInfo.status === 'CLOSED'
                     ? 'WAKTU UJIAN BERAKHIR (TERKUNCI)'
                     : 'SOAL TERKUNCI (BELUM DIJADWALKAN)'}
-=======
-                <div className="text-2xl sm:text-3xl font-black font-mono tracking-wider text-white">
-                  {jadwal.aktif ? formatDurationMs(liveCountdownInfo.ms) : 'TANPA BATAS WAKTU'}
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                 </div>
               </div>
 
               <div className="space-y-1.5 text-[11px] text-slate-300">
                 <div className="flex justify-between">
-<<<<<<< HEAD
                   <span>Status Akses Murid:</span>
                   <strong
                     className={
@@ -791,27 +705,14 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
                     {jadwal.aktif && jadwal.waktuBuka
                       ? new Date(jadwal.waktuBuka).toLocaleString('id-ID')
                       : 'Belum diatur (Terkunci)'}
-=======
-                  <span>Waktu Dibuka:</span>
-                  <strong className="text-white">
-                    {jadwal.waktuBuka
-                      ? new Date(jadwal.waktuBuka).toLocaleString('id-ID')
-                      : 'Belum diatur'}
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                   </strong>
                 </div>
                 <div className="flex justify-between">
                   <span>Waktu Ditutup:</span>
                   <strong className="text-white">
-<<<<<<< HEAD
                     {jadwal.aktif && jadwal.waktuTutup
                       ? new Date(jadwal.waktuTutup).toLocaleString('id-ID')
                       : 'Belum diatur (Terkunci)'}
-=======
-                    {jadwal.waktuTutup
-                      ? new Date(jadwal.waktuTutup).toLocaleString('id-ID')
-                      : 'Belum diatur'}
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
                   </strong>
                 </div>
               </div>

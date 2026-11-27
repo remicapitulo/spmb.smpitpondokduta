@@ -377,12 +377,8 @@ async function createApp() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-<<<<<<< HEAD
         hmr: false,
         watch: null,
-=======
-        hmr: process.env.DISABLE_HMR !== 'true',
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       },
       appType: 'spa',
     });

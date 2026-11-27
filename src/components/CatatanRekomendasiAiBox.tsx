@@ -133,11 +133,7 @@ export const CatatanRekomendasiAiBox: React.FC<Props> = ({
             <span>Catatan Rekomendasi</span>
           </label>
           <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-<<<<<<< HEAD
             Rangkuman otomatis lintas disiplin (HRD Pendidikan · Psikolog Pendidikan · Pakar Akademisi) dari
-=======
-            Rangkuman otomatis lintas disiplin (HRD · Psikolog Pendidikan · Pakar Akademisi) dari
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
             Tahsin, Tahfidz, Karakter, Akademik &amp; Psikotes — mencakup cara &amp; metode belajar,
             estimasi IQ, skrining inklusi &amp; level, serta aspek perbaikan.
           </p>
@@ -230,11 +226,7 @@ export const CatatanRekomendasiAiBox: React.FC<Props> = ({
           disabled={isGenerating}
           placeholder={
             hasAnyContent
-<<<<<<< HEAD
               ? 'Catatan Rekomendasi akan otomatis dirangkum oleh AI (HRD Pendidikan · Psikolog Pendidikan · Pakar Akademisi), dan tetap dapat Anda edit secara manual...'
-=======
-              ? 'Catatan Rekomendasi akan otomatis dirangkum oleh AI (HRD + Psikolog + Pakar Akademisi), dan tetap dapat Anda edit secara manual...'
->>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
               : 'Isi penilaian Tahsin, Tahfidz, Karakter, Akademik, atau Psikotes terlebih dahulu agar AI dapat menyusun Catatan Rekomendasi terpadu...'
           }
           className="w-full p-3 rounded-xl border border-slate-300 text-xs bg-white text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 disabled:bg-slate-100 disabled:text-slate-500"
