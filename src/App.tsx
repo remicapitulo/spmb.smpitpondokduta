@@ -9,6 +9,7 @@ import { GasConfigModal } from './components/GasConfigModal';
 import { PanduanDeployModal } from './components/PanduanDeployModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { AppDialogHost } from './components/AppDialogModal';
+import { useAntiInspectProtection } from './hooks/useAntiInspectProtection';
 
 import { HomePage } from './pages/HomePage';
 import { SyaratPage } from './pages/SyaratPage';
@@ -19,6 +20,14 @@ import { SiswaDashboard } from './pages/dashboard/SiswaDashboard';
 import { GuruDashboard } from './pages/dashboard/GuruDashboard';
 
 export default function App() {
+<<<<<<< HEAD
+  // Kunci View Page Source dan shortcut Developer Tools; klik kanan tetap terbuka di luar halaman ujian
+  useAntiInspectProtection({ strictExamMode: false, lockContextMenu: false });
+=======
+  // Kunci klik kanan, View Page Source, dan Developer Tools pada seluruh browser
+  useAntiInspectProtection({ strictExamMode: false });
+>>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
+
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
     const saved = gasService.getCurrentUser();
     if (typeof window !== 'undefined' && saved && saved.role === 'siswa') {
@@ -186,7 +195,7 @@ export default function App() {
       />
 
       {/* Main Content Area */}
-      <main className={`flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 ${currentUser ? 'pb-24 lg:pb-12' : ''}`}>
+      <main className={`flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 ${currentUser ? 'pb-24 md:pb-12' : ''}`}>
         {currentTab === 'home' && (
           <HomePage
             onSelectTab={handleSelectTab}

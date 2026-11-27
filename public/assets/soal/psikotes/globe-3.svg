@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="108" viewBox="0 0 160 108" fill="none">
+  <rect width="160" height="108" rx="10" fill="#FFFFFF"/>
+  <!-- Stylized tilted meridian globe -->
+  <g transform="rotate(-18 80 54)">
+    <circle cx="80" cy="54" r="37" fill="#EEF2FF" stroke="#1E1B4B" stroke-width="2.6"/>
+    <ellipse cx="80" cy="54" rx="15" ry="37" stroke="#4F46E5" stroke-width="2.2"/>
+    <ellipse cx="80" cy="54" rx="29" ry="37" stroke="#6366F1" stroke-width="1.8"/>
+    <line x1="43" y1="54" x2="117" y2="54" stroke="#4F46E5" stroke-width="2.2"/>
+    <path d="M49 34 Q80 41 111 34" stroke="#6366F1" stroke-width="1.8" fill="none"/>
+    <path d="M49 74 Q80 67 111 74" stroke="#6366F1" stroke-width="1.8" fill="none"/>
+  </g>
+</svg>

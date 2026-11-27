@@ -241,7 +241,7 @@ function extractDriveFolderId(input) {
  * Mengunggah gambar Base64 langsung ke dalam Folder Google Drive.
  */
 function uploadImageToDriveFolder(base64DataUrl, filePrefix, folderLinkOrId) {
-  if (!base64DataUrl || typeof base64DataUrl !== "string" || !base64DataUrl.startsWith("data:image/")) {
+  if (!base64DataUrl || typeof base64DataUrl !== "string" || (!base64DataUrl.startsWith("data:image/") && !base64DataUrl.startsWith("data:application/pdf"))) {
     return null;
   }
   try {
@@ -255,7 +255,10 @@ function uploadImageToDriveFolder(base64DataUrl, filePrefix, folderLinkOrId) {
 
     let mimeType = "image/jpeg";
     let ext = "jpg";
-    if (header.indexOf("image/png") !== -1) {
+    if (header.indexOf("application/pdf") !== -1) {
+      mimeType = "application/pdf";
+      ext = "pdf";
+    } else if (header.indexOf("image/png") !== -1) {
       mimeType = "image/png";
       ext = "png";
     } else if (header.indexOf("image/webp") !== -1) {
@@ -263,7 +266,11 @@ function uploadImageToDriveFolder(base64DataUrl, filePrefix, folderLinkOrId) {
       ext = "webp";
     }
 
-    const fileName = filePrefix + "_SMPIT_Pondok_Duta." + ext;
+    const fileName = filePrefix.indexOf("." + ext) !== -1
+      ? filePrefix
+      : ((filePrefix.indexOf("Hasil_Wawancara") === 0 || filePrefix.indexOf("Surat_Keterangan") === 0 || filePrefix.indexOf("Lembar_") === 0 || filePrefix.indexOf("Kartu_Peserta") === 0)
+          ? (filePrefix + "." + ext)
+          : (filePrefix + "_SMPIT_Pondok_Duta." + ext));
 
     try {
       const existingFiles = folder.getFilesByName(fileName);
@@ -275,9 +282,11 @@ function uploadImageToDriveFolder(base64DataUrl, filePrefix, folderLinkOrId) {
     const decoded = Utilities.base64Decode(base64Str);
     const blob = Utilities.newBlob(decoded, mimeType, fileName);
     const file = folder.createFile(blob);
-    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-
     const fileId = file.getId();
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (shareErr) {}
+
     return {
       fileId: fileId,
       fileName: fileName,
@@ -296,6 +305,254 @@ function safeCellString(val) {
     return str.substring(0, 48500);
   }
   return str;
+}
+
+function parseToValidDate(val) {
+  if (val === undefined || val === null || val === "") return null;
+  if (Object.prototype.toString.call(val) === "[object Date]") {
+    return isNaN(val.getTime()) ? null : val;
+  }
+  if (typeof val === "number") {
+    var dNum = new Date(val);
+    return isNaN(dNum.getTime()) ? null : dNum;
+  }
+  var str = String(val).trim();
+  if (!str || str === "-") return null;
+
+  // 1. Format Indonesia: dd/MM/yyyy HH:mm:ss atau dd-MM-yyyy HH:mm:ss (mendukung pemisah : atau .)
+  var mDmyTime = str.match(/^(\\d{1,2})[\\/\\-](\\d{1,2})[\\/\\-](\\d{4})(?:[\\s,]+(\\d{1,2})[:\\.](\\d{1,2})(?:[:\\.](\\d{1,2}))?)?/);
+  if (mDmyTime) {
+    var day = parseInt(mDmyTime[1], 10);
+    var month = parseInt(mDmyTime[2], 10);
+    var year = parseInt(mDmyTime[3], 10);
+    var hr = mDmyTime[4] !== undefined ? parseInt(mDmyTime[4], 10) : 0;
+    var min = mDmyTime[5] !== undefined ? parseInt(mDmyTime[5], 10) : 0;
+    var sec = mDmyTime[6] !== undefined ? parseInt(mDmyTime[6], 10) : 0;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      var isoWib = year + "-" +
+        (month < 10 ? "0" + month : month) + "-" +
+        (day < 10 ? "0" + day : day) + "T" +
+        (hr < 10 ? "0" + hr : hr) + ":" +
+        (min < 10 ? "0" + min : min) + ":" +
+        (sec < 10 ? "0" + sec : sec) + "+07:00";
+      var dWib = new Date(isoWib);
+      if (!isNaN(dWib.getTime())) return dWib;
+    }
+  }
+
+  // 2. Format YYYY-MM-DD tanpa jam
+  var mYmdOnly = str.match(/^(\\d{4})[\\/\\-](\\d{1,2})[\\/\\-](\\d{1,2})$/);
+  if (mYmdOnly) {
+    var y = parseInt(mYmdOnly[1], 10);
+    var m = parseInt(mYmdOnly[2], 10);
+    var d = parseInt(mYmdOnly[3], 10);
+    var dYmd = new Date(y + "-" + (m < 10 ? "0" + m : m) + "-" + (d < 10 ? "0" + d : d) + "T00:00:00+07:00");
+    if (!isNaN(dYmd.getTime())) return dYmd;
+  }
+
+  // 3. Format ISO 8601 (2026-11-07T21:18:19.035Z) atau JS Date String (GMT+0700...)
+  var parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) return parsed;
+
+  return null;
+}
+
+function formatDateTimeWib(val) {
+  var d = parseToValidDate(val) || new Date();
+  return Utilities.formatDate(d, "Asia/Jakarta", "dd/MM/yyyy HH:mm:ss");
+}
+
+function formatDateOnlyWib(val) {
+  if (val === undefined || val === null || val === "") return "";
+  var str = String(val).trim();
+  if (!str || str === "-") return str;
+  var d = parseToValidDate(val);
+  if (d) {
+    return Utilities.formatDate(d, "Asia/Jakarta", "dd/MM/yyyy");
+  }
+  return str;
+}
+
+function sanitizeCellDateOrString(v) {
+  if (v === undefined || v === null) return "";
+  if (Object.prototype.toString.call(v) === "[object Date]") {
+    var h = v.getHours();
+    var m = v.getMinutes();
+    var s = v.getSeconds();
+    if (h === 0 && m === 0 && s === 0 && v.getFullYear() < 2024) {
+      return formatDateOnlyWib(v);
+    }
+    return formatDateTimeWib(v);
+  }
+  if (typeof v === "string") {
+    var trimmed = v.trim();
+    if (/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}/.test(trimmed)) {
+      return formatDateTimeWib(trimmed);
+    }
+    if (/^\\d{4}-\\d{2}-\\d{2}$/.test(trimmed)) {
+      return formatDateOnlyWib(trimmed);
+    }
+    if (trimmed.indexOf("GMT+") !== -1 || trimmed.indexOf("GMT-") !== -1 || trimmed.indexOf("Western Indonesia Time") !== -1) {
+      if (trimmed.indexOf("00:00:00") !== -1) {
+        return formatDateOnlyWib(trimmed);
+      }
+      return formatDateTimeWib(trimmed);
+    }
+    return safeCellString(v);
+  }
+  return v;
+}
+
+function safeJsonRecordString(rec) {
+  if (!rec || typeof rec !== "object") return "";
+  var copy = Object.assign({}, rec);
+  if (copy.createdAt) copy.createdAt = formatDateTimeWib(copy.createdAt);
+  if (copy.updatedAt) copy.updatedAt = formatDateTimeWib(copy.updatedAt);
+  if (copy.signedFromHpAt) copy.signedFromHpAt = formatDateTimeWib(copy.signedFromHpAt);
+  if (copy.tanggalLahir) copy.tanggalLahir = formatDateOnlyWib(copy.tanggalLahir);
+  var str = JSON.stringify(copy);
+  if (str.length <= 48000) return str;
+  if (copy.ttdPewawancaraBase64 && copy.ttdPewawancaraBase64.length > 5000) {
+    copy.ttdPewawancaraBase64 = "";
+    str = JSON.stringify(copy);
+    if (str.length <= 48000) return str;
+  }
+  if (copy.ttdOrtuBase64 && copy.ttdOrtuBase64.length > 25000) {
+    copy.ttdOrtuBase64 = "";
+    str = JSON.stringify(copy);
+  }
+  return str;
+}
+
+/**
+ * Memperbaiki dan menormalisasi format tanggal & jam di SELURUH Sheet Database tanpa terkecuali.
+ */
+function normalizeAllSheetsDateTime(ss) {
+  var targetSs = ss || getSpreadsheet();
+  var allSheets = targetSs.getSheets();
+  var updatedSheets = [];
+
+  for (var sIdx = 0; sIdx < allSheets.length; sIdx++) {
+    var sheet = allSheets[sIdx];
+    var sheetName = sheet.getName();
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    var startRow = sheetName === SHEET_OTM_NAME ? 3 : 2;
+    if (lastRow < startRow || lastCol < 1) continue;
+
+    var range = sheet.getRange(1, 1, lastRow, lastCol);
+    var values = range.getValues();
+    var headers = values[sheetName === SHEET_OTM_NAME ? 1 : 0] || [];
+    var sheetChanged = false;
+
+    for (var r = startRow - 1; r < values.length; r++) {
+      var row = values[r];
+      for (var c = 0; c < row.length; c++) {
+        var cellVal = row[c];
+        if (cellVal === undefined || cellVal === null || cellVal === "") continue;
+
+        var headerName = String(headers[c] || "").trim().toLowerCase();
+        var isDateOnlyCol =
+          headerName === "tanggal lahir" ||
+          headerName === "tanggal diterima";
+        var isDateTimeCol =
+          headerName === "timestamp" ||
+          headerName === "created at" ||
+          headerName === "updated at";
+        var isStatusPengumumanCol =
+          headerName === "status kirim pesan" ||
+          headerName === "status cek seleksi" ||
+          headerName === "status unduh skhs";
+
+        if (typeof cellVal === "string") {
+          var trimmed = cellVal.trim();
+          if (trimmed.indexOf("{") === 0) {
+            try {
+              var parsedJson = JSON.parse(trimmed);
+              var jsonModified = false;
+              if (parsedJson && typeof parsedJson === "object") {
+                if (parsedJson.createdAt && (/^\\d{4}-\\d{2}-\\d{2}T/.test(String(parsedJson.createdAt)) || String(parsedJson.createdAt).indexOf("GMT") !== -1)) {
+                  parsedJson.createdAt = formatDateTimeWib(parsedJson.createdAt);
+                  jsonModified = true;
+                }
+                if (parsedJson.updatedAt && (/^\\d{4}-\\d{2}-\\d{2}T/.test(String(parsedJson.updatedAt)) || String(parsedJson.updatedAt).indexOf("GMT") !== -1)) {
+                  parsedJson.updatedAt = formatDateTimeWib(parsedJson.updatedAt);
+                  jsonModified = true;
+                }
+                if (parsedJson.signedFromHpAt && (/^\\d{4}-\\d{2}-\\d{2}T/.test(String(parsedJson.signedFromHpAt)) || String(parsedJson.signedFromHpAt).indexOf("GMT") !== -1)) {
+                  parsedJson.signedFromHpAt = formatDateTimeWib(parsedJson.signedFromHpAt);
+                  jsonModified = true;
+                }
+                if (parsedJson.tanggalLahir && (String(parsedJson.tanggalLahir).indexOf("GMT") !== -1 || /^\\d{4}-\\d{2}-\\d{2}/.test(String(parsedJson.tanggalLahir)))) {
+                  parsedJson.tanggalLahir = formatDateOnlyWib(parsedJson.tanggalLahir);
+                  jsonModified = true;
+                }
+                if (jsonModified) {
+                  values[r][c] = safeJsonRecordString(parsedJson);
+                  sheetChanged = true;
+                }
+              }
+            } catch (e) {}
+            continue;
+          }
+
+          if (isStatusPengumumanCol && trimmed.toUpperCase().indexOf("SUDAH") === 0) {
+            var normStatus = formatStatusPengumumanCell(trimmed);
+            if (normStatus !== trimmed) {
+              values[r][c] = normStatus;
+              sheetChanged = true;
+            }
+            continue;
+          }
+
+          var isIsoDateTime = /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}/.test(trimmed);
+          var isIsoDateOnly = /^\\d{4}-\\d{2}-\\d{2}$/.test(trimmed);
+          var isGmtDateStr = trimmed.indexOf("GMT+") !== -1 || trimmed.indexOf("GMT-") !== -1 || trimmed.indexOf("Western Indonesia Time") !== -1;
+
+          if (isDateOnlyCol && (isIsoDateTime || isIsoDateOnly || isGmtDateStr || /^\\d{1,2}-\\d{1,2}-\\d{4}$/.test(trimmed))) {
+            var formattedD = formatDateOnlyWib(trimmed);
+            if (formattedD && formattedD !== trimmed) {
+              values[r][c] = "'" + formattedD;
+              sheetChanged = true;
+            }
+          } else if (isDateTimeCol || isIsoDateTime || isGmtDateStr) {
+            if (isGmtDateStr && trimmed.indexOf("00:00:00") !== -1 && !isDateTimeCol) {
+              var formattedBirth = formatDateOnlyWib(trimmed);
+              if (formattedBirth && formattedBirth !== trimmed) {
+                values[r][c] = "'" + formattedBirth;
+                sheetChanged = true;
+              }
+            } else {
+              var formattedDt = formatDateTimeWib(trimmed);
+              if (formattedDt && formattedDt !== trimmed) {
+                values[r][c] = "'" + formattedDt;
+                sheetChanged = true;
+              }
+            }
+          }
+        } else if (Object.prototype.toString.call(cellVal) === "[object Date]") {
+          if (isDateOnlyCol || (cellVal.getHours() === 0 && cellVal.getMinutes() === 0 && cellVal.getSeconds() === 0 && !isDateTimeCol)) {
+            values[r][c] = "'" + formatDateOnlyWib(cellVal);
+            sheetChanged = true;
+          } else {
+            values[r][c] = "'" + formatDateTimeWib(cellVal);
+            sheetChanged = true;
+          }
+        }
+      }
+    }
+
+    if (sheetChanged) {
+      range.setValues(values);
+      updatedSheets.push(sheetName);
+    }
+  }
+
+  return {
+    success: true,
+    updatedSheets: updatedSheets,
+    message: "Format tanggal dan jam pada seluruh sheet berhasil diperbaiki (dd/MM/yyyy HH:mm:ss WIB)."
+  };
 }
 
 function jsonResponse(obj) {
@@ -419,7 +676,7 @@ function setupSheets(customHeadersMap) {
     "Key Pengaturan", "Nilai / Link / Data", "Keterangan", "Updated At"
   ]);
   if (settingSheet.getLastRow() === 1) {
-    const nowIso = new Date().toISOString();
+    const nowIso = formatDateTimeWib(new Date());
     settingSheet.appendRow([
       "DRIVE_FOLDER_LINK",
       "https://drive.google.com/drive/folders/" + DEFAULT_FOLDER_ID,
@@ -444,6 +701,61 @@ function setupSheets(customHeadersMap) {
       "Mode tampilan foto badge di Beranda (cutout / full)",
       nowIso
     ]);
+    settingSheet.appendRow([
+      "KEPALA_SEKOLAH_NAMA",
+      "ABU HARIPIN, M.Pd",
+      "Nama Lengkap & Gelar Kepala Sekolah (Acuan seluruh unduhan PDF)",
+      nowIso
+    ]);
+    settingSheet.appendRow([
+      "KEPALA_SEKOLAH_NIK",
+      "03.13.01.13",
+      "NIK (Nomor Induk Karyawan) Kepala Sekolah",
+      nowIso
+    ]);
+    settingSheet.appendRow([
+      "TANGGAL_PENGESAHAN",
+      "22 Desember 2027",
+      "Tanggal Pengesahan (Acuan cetak Cover Rapor & Dokumen Resmi)",
+      nowIso
+    ]);
+  } else {
+    // Pastikan baris KEPALA_SEKOLAH_NAMA, KEPALA_SEKOLAH_NIK, dan TANGGAL_PENGESAHAN selalu ada di Sheet Setting meskipun sheet sudah terisi sebelumnya
+    const existingSettingRows = settingSheet.getDataRange().getValues();
+    let hasKepsekNama = false;
+    let hasKepsekNik = false;
+    let hasTglPengesahan = false;
+    for (let r = 1; r < existingSettingRows.length; r++) {
+      const k = String(existingSettingRows[r][0] || "").trim();
+      if (k === "KEPALA_SEKOLAH_NAMA") hasKepsekNama = true;
+      if (k === "KEPALA_SEKOLAH_NIK") hasKepsekNik = true;
+      if (k === "TANGGAL_PENGESAHAN") hasTglPengesahan = true;
+    }
+    const nowIso = formatDateTimeWib(new Date());
+    if (!hasKepsekNama) {
+      settingSheet.appendRow([
+        "KEPALA_SEKOLAH_NAMA",
+        "ABU HARIPIN, M.Pd",
+        "Nama Lengkap & Gelar Kepala Sekolah (Acuan seluruh unduhan PDF)",
+        nowIso
+      ]);
+    }
+    if (!hasKepsekNik) {
+      settingSheet.appendRow([
+        "KEPALA_SEKOLAH_NIK",
+        "03.13.01.13",
+        "NIK (Nomor Induk Karyawan) Kepala Sekolah",
+        nowIso
+      ]);
+    }
+    if (!hasTglPengesahan) {
+      settingSheet.appendRow([
+        "TANGGAL_PENGESAHAN",
+        "22 Desember 2027",
+        "Tanggal Pengesahan (Acuan cetak Cover Rapor & Dokumen Resmi)",
+        nowIso
+      ]);
+    }
   }
 
   // 2. Sheet Users
@@ -499,14 +811,16 @@ function setupSheets(customHeadersMap) {
     "Status Wawancara", "TTD Ortu Signed", "JSON Detail Hasil"
   ]);
 
-  // 7. Sheet Observasi_Siswa
+  // 7. Sheet Observasi_Siswa (Kolom T-Y ditambahkan di akhir agar 100% kompatibel dengan baris data lama A-S)
   ensureSheet(SHEET_SISWA_OBS, [
     "Timestamp", "ID Siswa", "Nama Siswa", "Nama Penguji",
     "Nilai Tahsin", "Catatan Tahsin",
     "Nilai Tahfidz", "Juz Diuji", "Catatan Tahfidz",
     "Nilai Karakter", "Catatan Karakter",
     "Nilai Akademik", "Catatan Akademik",
-    "Total Skor", "Rata-Rata", "Rekomendasi", "Catatan Penguji", "Link PDF", "JSON Detail Observasi"
+    "Total Skor", "Rata-Rata", "Rekomendasi", "Catatan Penguji", "Link PDF", "JSON Detail Observasi",
+    "Nilai Matematika", "Nilai IPA", "Nilai Bahasa Indonesia", "Nilai Bahasa Inggris",
+    "Nilai Psikotes", "Catatan Psikotes"
   ]);
 
   // 8. Sheet Wawancara_Siswa
@@ -604,6 +918,10 @@ function setupSheets(customHeadersMap) {
     }
   } catch (migErr) {}
 
+  try {
+    normalizeAllSheetsDateTime(ss);
+  } catch (normErr) {}
+
   return {
     success: true,
     spreadsheetId: ss.getId(),
@@ -627,7 +945,10 @@ function getSettingsFromSheet() {
     logoDriveUrl: "",
     heroPhotoUrl: "",
     heroDriveUrl: "",
-    heroCropMode: "cutout"
+    heroCropMode: "cutout",
+    kepalaSekolahNama: "ABU HARIPIN, M.Pd",
+    kepalaSekolahNik: "03.13.01.13",
+    tanggalPengesahan: "22 Desember 2027"
   };
   if (!sheet || sheet.getLastRow() < 2) return settings;
   const rows = sheet.getDataRange().getValues();
@@ -640,6 +961,9 @@ function getSettingsFromSheet() {
     if (key === "HERO_PHOTO_URL") settings.heroPhotoUrl = val;
     if (key === "HERO_DRIVE_LINK") settings.heroDriveUrl = val;
     if (key === "HERO_CROP_MODE" && val) settings.heroCropMode = val;
+    if (key === "KEPALA_SEKOLAH_NAMA" && val.trim()) settings.kepalaSekolahNama = val.trim();
+    if (key === "KEPALA_SEKOLAH_NIK" && val.trim()) settings.kepalaSekolahNik = val.trim();
+    if (key === "TANGGAL_PENGESAHAN" && val.trim()) settings.tanggalPengesahan = val.trim();
   }
   return settings;
 }
@@ -649,7 +973,7 @@ function saveSettingsToSheet(payload) {
   const ss = getSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_SETTING);
   const settings = payload.settings || payload;
-  const nowIso = new Date().toISOString();
+  const nowIso = formatDateTimeWib(new Date());
 
   const currentSettings = getSettingsFromSheet();
   const targetFolderUrl = settings.driveFolderUrl || currentSettings.driveFolderUrl || ("https://drive.google.com/drive/folders/" + DEFAULT_FOLDER_ID);
@@ -725,6 +1049,33 @@ function saveSettingsToSheet(payload) {
     ], 2);
   }
 
+  if (settings.kepalaSekolahNama !== undefined) {
+    upsertRowByKey(sheet, 0, "KEPALA_SEKOLAH_NAMA", [
+      "KEPALA_SEKOLAH_NAMA",
+      safeCellString(settings.kepalaSekolahNama),
+      "Nama Lengkap & Gelar Kepala Sekolah (Acuan seluruh unduhan PDF)",
+      nowIso
+    ], 2);
+  }
+
+  if (settings.kepalaSekolahNik !== undefined) {
+    upsertRowByKey(sheet, 0, "KEPALA_SEKOLAH_NIK", [
+      "KEPALA_SEKOLAH_NIK",
+      safeCellString(settings.kepalaSekolahNik),
+      "NIK (Nomor Induk Karyawan) Kepala Sekolah",
+      nowIso
+    ], 2);
+  }
+
+  if (settings.tanggalPengesahan !== undefined) {
+    upsertRowByKey(sheet, 0, "TANGGAL_PENGESAHAN", [
+      "TANGGAL_PENGESAHAN",
+      safeCellString(settings.tanggalPengesahan),
+      "Tanggal Pengesahan (Acuan cetak Cover Rapor & Dokumen Resmi)",
+      nowIso
+    ], 2);
+  }
+
   return {
     success: true,
     settings: getSettingsFromSheet(),
@@ -745,6 +1096,7 @@ function doGet(e) {
 
       const ss = getSpreadsheet();
       if (action === "ping") {
+        try { normalizeAllSheetsDateTime(ss); } catch (e) {}
         result.success = true;
         result.spreadsheetId = ss.getId();
         result.spreadsheetName = ss.getName();
@@ -755,10 +1107,14 @@ function doGet(e) {
       } else if (action === "setupSheets" || action === "syncHeaders") {
         clearAppCache();
         result = setupSheets();
+      } else if (action === "normalizeDates") {
+        clearAppCache();
+        result = normalizeAllSheetsDateTime(ss);
       } else if (action === "clearCache") {
         clearAppCache();
+        try { normalizeAllSheetsDateTime(ss); } catch (e) {}
         result.success = true;
-        result.message = "Cache Google Apps Script berhasil dibersihkan!";
+        result.message = "Cache Google Apps Script berhasil dibersihkan & format tanggal seluruh sheet dinormalisasi!";
       } else if (action === "getSettings") {
         const cached = isForceOrNoCache ? null : getAppCache("SETTINGS");
         if (cached) {
@@ -832,6 +1188,8 @@ function doPost(e) {
 
     if (action === "setupSheets" || action === "syncHeaders") {
       result = setupSheets(postData.headers);
+    } else if (action === "normalizeDates") {
+      result = normalizeAllSheetsDateTime(getSpreadsheet());
     } else if (action === "saveSettings") {
       result = saveSettingsToSheet(postData);
     } else if (action === "uploadAssetToDrive") {
@@ -854,7 +1212,13 @@ function doPost(e) {
       }
     } else if (action === "processForm" || action === "saveWawancaraOrtu") {
       const proc = processForm(postData);
-      result = { success: true, message: proc.message, pdfUrl: proc.pdfUrl };
+      result = {
+        success: true,
+        message: proc.message,
+        pdfUrl: proc.pdfUrl,
+        fileId: proc.fileId || "",
+        fromClientPdf: Boolean(proc.fromClientPdf)
+      };
     } else if (action === "saveDraftWawancaraOrtu" || action === "saveTtdOrtuFromHp") {
       result = saveDraftOrTtdOrtu(postData);
     } else if (action === "saveObservasiSiswa") {
@@ -871,6 +1235,8 @@ function doPost(e) {
       result = updateStatusPengumumanInSheet(postData);
     } else if (action === "saveDataInduk" || action === "saveBatchDataInduk" || action === "syncDataInduk") {
       result = saveBatchDataIndukToSheet(postData);
+    } else if (action === "deleteDataInduk" || action === "removeDataInduk") {
+      result = deleteDataIndukFromSheet(postData.noPendaftaran || postData.id || "");
     } else if (action === "updateNis") {
       result = updateStudentNisInSheet(postData.noPendaftaran, postData.nis);
     } else if (action === "savePembiayaanList") {
@@ -891,7 +1257,7 @@ function upsertRowByKey(sheet, keyColIndex, keyValue, rowValues, startRow) {
   const minRow = startRow || 2;
   const lastRow = sheet.getLastRow();
   const safeValues = rowValues.map(function(v) {
-    return typeof v === "string" ? safeCellString(v) : (v === undefined || v === null ? "" : v);
+    return sanitizeCellDateOrString(v);
   });
   if (lastRow >= minRow) {
     const data = sheet.getRange(minRow, 1, lastRow - minRow + 1, sheet.getLastColumn()).getValues();
@@ -944,7 +1310,7 @@ function saveUserAndStudentToSheet(payload) {
       user.emailOrangTua || "",
       user.role || "siswa",
       user.jabatan || "",
-      user.createdAt || new Date().toISOString()
+      formatDateTimeWib(user.createdAt)
     ], 2);
   }
 
@@ -967,7 +1333,7 @@ function buildFullSiswaRow(siswa) {
     siswa.nisn || "",
     siswa.jenisKelamin || "",
     siswa.tempatLahir || "",
-    siswa.tanggalLahir || "",
+    formatDateOnlyWib(siswa.tanggalLahir),
     siswa.agama || "Islam",
     siswa.asalSekolah || "",
     siswa.alamat || "",
@@ -1024,8 +1390,8 @@ function buildFullSiswaRow(siswa) {
     siswa.alamatWali || "-",
     siswa.noHpWali || "-",
     siswa.statusHubunganWali || "-",
-    JSON.stringify(siswa),
-    new Date().toISOString()
+    safeJsonRecordString(siswa),
+    formatDateTimeWib(siswa.updatedAt || siswa.createdAt)
   ];
 }
 
@@ -1054,7 +1420,7 @@ function mapRowToSiswaObject(row) {
     nisn: String(row[3] !== undefined && row[3] !== "" ? row[3] : (baseObj.nisn || "")).trim(),
     jenisKelamin: String(row[4] || baseObj.jenisKelamin || "Laki-laki"),
     tempatLahir: String(row[5] || baseObj.tempatLahir || ""),
-    tanggalLahir: String(row[6] || baseObj.tanggalLahir || ""),
+    tanggalLahir: formatDateOnlyWib(row[6] || baseObj.tanggalLahir || ""),
     agama: String(row[7] || baseObj.agama || "Islam"),
     asalSekolah: String(row[8] || baseObj.asalSekolah || "").trim(),
     alamat: String(row[9] || baseObj.alamat || ""),
@@ -1110,7 +1476,9 @@ function mapRowToSiswaObject(row) {
     penghasilanWali: String(row[59] || "-"),
     alamatWali: String(row[60] || "-"),
     noHpWali: String(row[61] || "-"),
-    statusHubunganWali: String(row[62] || "-")
+    statusHubunganWali: String(row[62] || "-"),
+    createdAt: formatDateTimeWib(baseObj.createdAt || row[64]),
+    updatedAt: formatDateTimeWib(row[64] || baseObj.updatedAt)
   });
 }
 
@@ -1159,7 +1527,7 @@ function upsertSiswaToSheet(siswa) {
       siswa.namaAyah || "",
       siswa.namaIbu || "",
       siswa.nomorHandphone || "",
-      new Date().toISOString()
+      formatDateTimeWib(siswa.updatedAt || siswa.createdAt)
     ];
     for (let k = 10; k <= 44; k++) newOtmRow.push("");
     otmSheet.appendRow(newOtmRow);
@@ -1183,7 +1551,7 @@ function buildDataIndukRow(item, index) {
     item.namaPanggilan || "-",
     item.jenisKelamin || "-",
     item.tempatLahir || "-",
-    item.tanggalLahir || "-",
+    formatDateOnlyWib(item.tanggalLahir) || "-",
     item.agama || "Islam",
     item.kewarganegaraan || "Indonesia",
     item.anakNomorKe !== undefined ? item.anakNomorKe : "-",
@@ -1243,9 +1611,9 @@ function buildDataIndukRow(item, index) {
     item.statusHubunganWali || "-",
     item.statusKelulusan || "LULUS",
     item.tahunPelajaran || "2027/2028",
-    item.tanggalDiterima || Utilities.formatDate(new Date(), "Asia/Jakarta", "dd-MM-yyyy"),
+    formatDateOnlyWib(item.tanggalDiterima || new Date()),
     item.catatanKhusus || "-",
-    item.updatedAt || new Date().toISOString()
+    formatDateTimeWib(item.updatedAt)
   ];
 }
 
@@ -1257,6 +1625,31 @@ function saveBatchDataIndukToSheet(payload) {
   const ss = getSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_DATA_INDUK);
   const items = Array.isArray(payload.dataIndukList) ? payload.dataIndukList : (payload.data ? [payload.data] : []);
+  const shouldReplaceAll = Boolean(payload.replaceAll);
+
+  if (shouldReplaceAll) {
+    const keepKeys = {};
+    for (let k = 0; k < items.length; k++) {
+      const noKey = String((items[k] && items[k].noPendaftaran) || "").trim().toUpperCase();
+      if (noKey) keepKeys[noKey] = true;
+    }
+
+    const lastRowBefore = sheet.getLastRow();
+    if (lastRowBefore >= 2) {
+      if (items.length === 0) {
+        sheet.deleteRows(2, lastRowBefore - 1);
+      } else {
+        const existingCols = Math.max(5, sheet.getLastColumn());
+        const existingData = sheet.getRange(2, 1, lastRowBefore - 1, existingCols).getValues();
+        for (let r = existingData.length - 1; r >= 0; r--) {
+          const rowKey = String(existingData[r][4] || "").trim().toUpperCase();
+          if (!rowKey || !keepKeys[rowKey]) {
+            sheet.deleteRow(2 + r);
+          }
+        }
+      }
+    }
+  }
 
   let updatedCount = 0;
   for (let i = 0; i < items.length; i++) {
@@ -1269,10 +1662,72 @@ function saveBatchDataIndukToSheet(payload) {
     updatedCount++;
   }
 
+  // Rapikan ulang penomoran Kolom 1 (No Urut)
+  const finalLastRow = sheet.getLastRow();
+  if (finalLastRow >= 2) {
+    const renumberCol = [];
+    for (let n = 1; n <= finalLastRow - 1; n++) {
+      renumberCol.push([n]);
+    }
+    sheet.getRange(2, 1, renumberCol.length, 1).setValues(renumberCol);
+  }
+  SpreadsheetApp.flush();
+
   return {
     success: true,
     count: updatedCount,
-    message: "Berhasil menyimpan " + updatedCount + " data siswa ke Sheet 'Data Induk Sekolah' tanpa JSON!"
+    message: "Berhasil menyinkronkan " + updatedCount + " data siswa ke Sheet 'Data Induk Sekolah' tanpa JSON!"
+  };
+}
+
+/**
+ * Menghapus baris siswa secara permanen dari Sheet "Data Induk Sekolah" berdasarkan No Pendaftaran,
+ * lalu merapikan ulang kolom No Urut secara otomatis.
+ */
+function deleteDataIndukFromSheet(noPendaftaran) {
+  setupSheets();
+  const ss = getSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_DATA_INDUK);
+  const targetKey = String(noPendaftaran || "").trim().toUpperCase();
+  if (!targetKey) {
+    return { success: false, message: "Nomor Pendaftaran wajib diisi untuk menghapus Data Induk." };
+  }
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) {
+    return { success: true, deletedCount: 0, message: "Sheet Data Induk Sekolah sudah kosong." };
+  }
+
+  const existingCols = Math.max(5, sheet.getLastColumn());
+  const data = sheet.getRange(2, 1, lastRow - 1, existingCols).getValues();
+  let deletedCount = 0;
+
+  // Hapus dari baris paling bawah ke atas agar indeks baris tidak bergeser
+  for (let i = data.length - 1; i >= 0; i--) {
+    const rowNoPend = String(data[i][4] || "").trim().toUpperCase();
+    if (rowNoPend === targetKey) {
+      sheet.deleteRow(2 + i);
+      deletedCount++;
+    }
+  }
+
+  // Rapikan ulang penomoran Kolom 1 (No Urut) pada sisa data
+  const newLastRow = sheet.getLastRow();
+  if (newLastRow >= 2) {
+    const renumberCol = [];
+    for (let n = 1; n <= newLastRow - 1; n++) {
+      renumberCol.push([n]);
+    }
+    sheet.getRange(2, 1, renumberCol.length, 1).setValues(renumberCol);
+  }
+  SpreadsheetApp.flush();
+
+  return {
+    success: true,
+    deletedCount: deletedCount,
+    message: deletedCount > 0
+      ? ("Data murid (" + noPendaftaran + ") berhasil dihapus secara permanen dari Sheet 'Data Induk Sekolah'!")
+      : ("Data murid (" + noPendaftaran + ") sudah tidak ditemukan di Sheet 'Data Induk Sekolah'.")
   };
 }
 
@@ -1294,7 +1749,7 @@ function updateStudentNisInSheet(noPendaftaran, nis) {
     if (String(data[i][4]).trim().toUpperCase() === String(noPendaftaran).trim().toUpperCase()) {
       const targetRow = 2 + i;
       sheet.getRange(targetRow, 2).setValue(String(nis).trim()); // Kolom 2: NIS / NISS
-      sheet.getRange(targetRow, sheet.getLastColumn()).setValue(new Date().toISOString()); // Kolom Terakhir: Updated At
+      sheet.getRange(targetRow, sheet.getLastColumn()).setValue(formatDateTimeWib(new Date())); // Kolom Terakhir: Updated At
       return {
         success: true,
         message: "NIS " + nis + " untuk siswa " + data[i][5] + " (" + noPendaftaran + ") berhasil disimpan di Sheet 'Data Induk Sekolah'!"
@@ -1337,7 +1792,7 @@ function getDataIndukFromSheet() {
         namaPanggilan: String(r[6] || ""),
         jenisKelamin: String(r[7] || "Laki-laki"),
         tempatLahir: String(r[8] || ""),
-        tanggalLahir: String(r[9] || ""),
+        tanggalLahir: formatDateOnlyWib(r[9] || ""),
         agama: String(r[10] || "Islam"),
         kewarganegaraan: String(r[11] || "Indonesia"),
         anakNomorKe: r[12] || 1,
@@ -1398,9 +1853,9 @@ function getDataIndukFromSheet() {
         statusHubunganWali: String(r[66] || "-"),
         statusKelulusan: String(r[67] || "LULUS"),
         tahunPelajaran: String(r[68] || "2027/2028"),
-        tanggalDiterima: String(r[69] || ""),
+        tanggalDiterima: formatDateOnlyWib(r[69] || ""),
         catatanKhusus: String(r[70] || "-"),
-        updatedAt: String(r[71] || "")
+        updatedAt: r[71] ? formatDateTimeWib(r[71]) : ""
       });
     }
   }
@@ -1425,7 +1880,7 @@ function upsertOtmAnswersToSheet(payload) {
     siswa.namaAyah || "",
     siswa.namaIbu || "",
     siswa.nomorHandphone || "",
-    new Date().toISOString()
+    formatDateTimeWib(payload.updatedAt || payload.timestamp)
   ];
 
   for (let idx = 10; idx <= 44; idx++) {
@@ -1451,13 +1906,13 @@ function upsertWawancaraSiswaToSheet(data) {
   }
 
   upsertRowByKey(sheet, 1, data.noPendaftaran, [
-    new Date().toISOString(),
+    formatDateTimeWib(data.updatedAt || data.createdAt),
     data.noPendaftaran || "",
     data.namaLengkap || "",
     data.asalSekolah || "",
     data.motivasiMasuk || "",
     data.targetHafalan || "",
-    JSON.stringify(data)
+    safeJsonRecordString(data)
   ], 2);
 
   return { success: true, message: "Data wawancara siswa berhasil disimpan ke Spreadsheet." };
@@ -1495,7 +1950,7 @@ function updateStatusPengumumanInSheet(payload) {
 
   const lastRow = lulusSheet.getLastRow();
   const data = lulusSheet.getRange(2, 1, lastRow - 1, Math.max(lulusSheet.getLastColumn(), 13)).getValues();
-  const nowIso = new Date().toISOString();
+  const nowIso = formatDateTimeWib(new Date());
   let updatedCount = 0;
 
   // 1. Jika pembaruan untuk 1 siswa spesifik (noPendaftaran)
@@ -1567,14 +2022,15 @@ function saveDraftOrTtdOrtu(payload) {
   setupSheets();
   const ss = getSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_DB_NAME);
-  const record = payload.record || payload;
-  const idSiswa = record.idSiswa || record.noPendaftaran || payload.noPendaftaran;
+  const rawRecord = payload.record || payload.data || payload;
+  const record = (rawRecord && rawRecord.data && typeof rawRecord.data === "object") ? rawRecord.data : rawRecord;
+  const idSiswa = String(record.idSiswa || record.noPendaftaran || payload.idSiswa || payload.noPendaftaran || "").trim();
 
   const catatanKhususText = record.catatanKhusus || "-";
-  const statusStr = record.isTtdOrtuSigned ? "ttd_ortu_tersimpan" : "draft_menunggu_ttd_ortu";
+  const statusStr = record.status === "selesai" ? "selesai" : (record.isTtdOrtuSigned ? "ttd_ortu_tersimpan" : "draft_menunggu_ttd_ortu");
 
   upsertRowByKey(sheet, 1, idSiswa, [
-    new Date().toISOString(),
+    formatDateTimeWib(record.updatedAt || record.createdAt),
     idSiswa,
     record.namaSiswa || "",
     record.namaPanggilan || "",
@@ -1583,7 +2039,7 @@ function saveDraftOrTtdOrtu(payload) {
     record.pdfUrl || "",
     statusStr,
     record.isTtdOrtuSigned ? "YA" : "BELUM",
-    JSON.stringify(record)
+    safeJsonRecordString(record)
   ], 2);
 
   return {
@@ -1615,7 +2071,7 @@ function syncAllLocalToSheet(payload) {
         u.emailOrangTua || "",
         u.role || "siswa",
         u.jabatan || "",
-        u.createdAt || new Date().toISOString()
+        formatDateTimeWib(u.createdAt)
       ], 2);
     });
   }
@@ -1650,7 +2106,7 @@ function syncAllLocalToSheet(payload) {
       const rec = payload.hasilOrtuMap[noPend];
       if (rec) {
         upsertRowByKey(hwSheet, 1, noPend, [
-          rec.createdAt || new Date().toISOString(),
+          formatDateTimeWib(rec.createdAt || rec.updatedAt),
           noPend,
           rec.namaSiswa || "",
           rec.namaPanggilan || "",
@@ -1659,7 +2115,7 @@ function syncAllLocalToSheet(payload) {
           rec.pdfUrl || "",
           rec.status || "selesai",
           rec.isTtdOrtuSigned ? "YA" : "BELUM",
-          JSON.stringify(rec)
+          safeJsonRecordString(rec)
         ], 2);
       }
     });
@@ -1668,8 +2124,13 @@ function syncAllLocalToSheet(payload) {
   if (Array.isArray(payload.observasiList)) {
     const obsSheet = ss.getSheetByName(SHEET_SISWA_OBS);
     payload.observasiList.forEach(function(obs) {
+      var nMtk = obs.nilaiMatematika !== undefined && obs.nilaiMatematika !== null ? obs.nilaiMatematika : (obs.rincianAkademik && obs.rincianAkademik.matematika !== undefined ? obs.rincianAkademik.matematika : "");
+      var nIpa = obs.nilaiIpa !== undefined && obs.nilaiIpa !== null ? obs.nilaiIpa : (obs.rincianAkademik && obs.rincianAkademik.ipa !== undefined ? obs.rincianAkademik.ipa : "");
+      var nBindo = obs.nilaiBahasaIndonesia !== undefined && obs.nilaiBahasaIndonesia !== null ? obs.nilaiBahasaIndonesia : (obs.rincianAkademik && obs.rincianAkademik.bahasaIndonesia !== undefined ? obs.rincianAkademik.bahasaIndonesia : "");
+      var nBing = obs.nilaiBahasaInggris !== undefined && obs.nilaiBahasaInggris !== null ? obs.nilaiBahasaInggris : (obs.rincianAkademik && obs.rincianAkademik.bahasaInggris !== undefined ? obs.rincianAkademik.bahasaInggris : "");
+      var cleanPdfUrl = (obs.pdfUrl && String(obs.pdfUrl).indexOf("/spreadsheets/") === -1 && String(obs.pdfUrl).indexOf("/folders/") === -1) ? obs.pdfUrl : "";
       upsertRowByKey(obsSheet, 1, obs.noPendaftaran, [
-        obs.createdAt || new Date().toISOString(),
+        formatDateTimeWib(obs.createdAt),
         obs.noPendaftaran || "",
         obs.namaSiswa || "",
         obs.namaPenguji || "",
@@ -1686,8 +2147,19 @@ function syncAllLocalToSheet(payload) {
         obs.rataRata || 0,
         obs.rekomendasi || "Diterima",
         obs.catatanPenguji || "",
+<<<<<<< HEAD
+        cleanPdfUrl,
+        safeJsonRecordString(obs),
+        nMtk,
+        nIpa,
+        nBindo,
+        nBing,
+        obs.nilaiPsikotes !== undefined && obs.nilaiPsikotes !== null ? obs.nilaiPsikotes : "",
+        obs.catatanPsikotes || ""
+=======
         obs.pdfUrl || "",
-        JSON.stringify(obs)
+        safeJsonRecordString(obs)
+>>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
       ], 2);
     });
   }
@@ -1731,7 +2203,7 @@ function syncAllLocalToSheet(payload) {
         kl.skorAkhir || 0,
         kl.pesanPengumuman || "",
         kl.jadwalDaftarUlang || "-",
-        new Date().toISOString(),
+        formatDateTimeWib(kl.updatedAt),
         statusKirim,
         statusCek,
         statusUnduh
@@ -1742,6 +2214,10 @@ function syncAllLocalToSheet(payload) {
   if (Array.isArray(payload.pembiayaanList) && payload.pembiayaanList.length > 0) {
     savePembiayaanListToSheet({ pembiayaanList: payload.pembiayaanList });
   }
+
+  try {
+    normalizeAllSheetsDateTime(ss);
+  } catch (normErr) {}
 
   return {
     success: true,
@@ -1878,11 +2354,11 @@ function getAllDatabaseData() {
           namaSiswa: String(rows[i][2] || ""),
           namaOrangTua: String(rows[i][3] || ""),
           sekolahAsal: String(rows[i][4] || ""),
-          nomorHp: String(rows[i][5] || ""),
+          nomorHp: normalizePhone62(rows[i][5] || ""),
           emailOrangTua: String(rows[i][6] || ""),
           role: String(rows[i][7] || "siswa"),
           jabatan: String(rows[i][8] || ""),
-          createdAt: String(rows[i][9] || "")
+          createdAt: rows[i][9] ? formatDateTimeWib(rows[i][9]) : ""
         });
       }
     }
@@ -1930,12 +2406,56 @@ function getAllDatabaseData() {
   if (hwSheet && hwSheet.getLastRow() >= 2) {
     const rows = hwSheet.getDataRange().getValues();
     for (let i = 1; i < rows.length; i++) {
-      const noPend = String(rows[i][1] || "").trim();
+      let noPend = String(rows[i][1] || "").trim();
       const jsonStr = rows[i][9];
-      if (noPend && jsonStr) {
+      let parsed = null;
+      if (jsonStr) {
         try {
-          result.hasilOrtuMap[noPend] = JSON.parse(jsonStr);
-        } catch (e) {}
+          parsed = JSON.parse(jsonStr);
+          if (parsed && parsed.data && typeof parsed.data === "object") {
+            parsed = parsed.data;
+          } else if (parsed && parsed.record && typeof parsed.record === "object") {
+            parsed = parsed.record;
+          }
+          if (!noPend && parsed) {
+            noPend = String(parsed.noPendaftaran || parsed.idSiswa || "").trim();
+            if (noPend) {
+              hwSheet.getRange(i + 1, 2, 1, 5).setValues([[
+                noPend,
+                parsed.namaSiswa || "",
+                parsed.namaPanggilan || "",
+                parsed.catatanKhusus || "-",
+                parsed.namaPewawancara || ""
+              ]]);
+              hwSheet.getRange(i + 1, 10).setValue(safeJsonRecordString(parsed));
+            }
+          }
+        } catch (e) {
+          parsed = null;
+        }
+      }
+      if (!parsed && noPend) {
+        parsed = {
+          id: "HO-" + i,
+          idSiswa: noPend,
+          noPendaftaran: noPend,
+          namaSiswa: String(rows[i][2] || "").trim(),
+          namaPanggilan: String(rows[i][3] || "").trim(),
+          catatanKhusus: String(rows[i][4] || "-").trim(),
+          namaPewawancara: String(rows[i][5] || "").trim(),
+          pdfUrl: String(rows[i][6] || "").trim(),
+          status: String(rows[i][7] || "selesai").trim(),
+          isTtdOrtuSigned: String(rows[i][8] || "").trim().toUpperCase() === "YA",
+          jsonAnswers: []
+        };
+      }
+      if (noPend && parsed) {
+        var rowTs = rows[i][0] ? formatDateTimeWib(rows[i][0]) : formatDateTimeWib(parsed.createdAt || parsed.updatedAt);
+        parsed.createdAt = parsed.createdAt ? formatDateTimeWib(parsed.createdAt) : rowTs;
+        parsed.updatedAt = parsed.updatedAt ? formatDateTimeWib(parsed.updatedAt) : rowTs;
+        if (rows[i][6] && !parsed.pdfUrl) parsed.pdfUrl = String(rows[i][6]).trim();
+        if (rows[i][7] && String(rows[i][7]).trim() === "selesai") parsed.status = "selesai";
+        result.hasilOrtuMap[noPend] = parsed;
       }
     }
   }
@@ -1953,6 +2473,13 @@ function getAllDatabaseData() {
           obsObj = JSON.parse(jsonStr);
         } catch (e) {}
       }
+      var colMtk = rows[i].length > 19 && rows[i][19] !== "" && rows[i][19] !== null ? Number(rows[i][19]) : undefined;
+      var colIpa = rows[i].length > 20 && rows[i][20] !== "" && rows[i][20] !== null ? Number(rows[i][20]) : undefined;
+      var colBindo = rows[i].length > 21 && rows[i][21] !== "" && rows[i][21] !== null ? Number(rows[i][21]) : undefined;
+      var colBing = rows[i].length > 22 && rows[i][22] !== "" && rows[i][22] !== null ? Number(rows[i][22]) : undefined;
+      var colPsikotes = rows[i].length > 23 && rows[i][23] !== "" && rows[i][23] !== null ? Number(rows[i][23]) : undefined;
+      var colCatatanPsikotes = rows[i].length > 24 && rows[i][24] ? String(rows[i][24]).trim() : "";
+
       if (!obsObj) {
         var nTahsin = rows[i][4] !== "" ? Number(rows[i][4]) : "";
         var nTahfidz = rows[i][6] !== "" ? Number(rows[i][6]) : "";
@@ -1971,13 +2498,30 @@ function getAllDatabaseData() {
           catatanKarakterAdab: String(rows[i][10] || "").trim(),
           nilaiAkademikDasar: nAkademik,
           catatanAkademikDasar: String(rows[i][12] || "").trim(),
+          nilaiMatematika: colMtk,
+          nilaiIpa: colIpa,
+          nilaiBahasaIndonesia: colBindo,
+          nilaiBahasaInggris: colBing,
+          nilaiPsikotes: colPsikotes,
+          catatanPsikotes: colCatatanPsikotes,
           totalSkor: Number(rows[i][13] || 0),
           rataRata: Number(rows[i][14] || 0),
           rekomendasi: String(rows[i][15] || "").trim(),
           catatanPenguji: String(rows[i][16] || "").trim(),
           pdfUrl: String(rows[i][17] || "").trim()
         };
+      } else {
+        if (rows[i][17] && String(rows[i][17]).indexOf("drive.google.com/file/d/") !== -1) {
+          obsObj.pdfUrl = String(rows[i][17]).trim();
+        }
+        if (obsObj.nilaiMatematika === undefined && colMtk !== undefined) obsObj.nilaiMatematika = colMtk;
+        if (obsObj.nilaiIpa === undefined && colIpa !== undefined) obsObj.nilaiIpa = colIpa;
+        if (obsObj.nilaiBahasaIndonesia === undefined && colBindo !== undefined) obsObj.nilaiBahasaIndonesia = colBindo;
+        if (obsObj.nilaiBahasaInggris === undefined && colBing !== undefined) obsObj.nilaiBahasaInggris = colBing;
+        if (obsObj.nilaiPsikotes === undefined && colPsikotes !== undefined) obsObj.nilaiPsikotes = colPsikotes;
+        if (!obsObj.catatanPsikotes && colCatatanPsikotes) obsObj.catatanPsikotes = colCatatanPsikotes;
       }
+      obsObj.createdAt = formatDateTimeWib(rows[i][0] || obsObj.createdAt);
       result.observasiList.push(obsObj);
     }
   }
@@ -1991,7 +2535,11 @@ function getAllDatabaseData() {
       const jsonStr = rows[i][6];
       if (jsonStr) {
         try {
-          result.wawancaraSiswaList.push(JSON.parse(jsonStr));
+          var parsedWsObj = JSON.parse(jsonStr);
+          if (parsedWsObj) {
+            parsedWsObj.updatedAt = formatDateTimeWib(rows[i][0] || parsedWsObj.updatedAt);
+            result.wawancaraSiswaList.push(parsedWsObj);
+          }
         } catch (e) {}
       }
     }
@@ -2012,7 +2560,7 @@ function getAllDatabaseData() {
           skorAkhir: Number(rows[i][6] || 0),
           pesanPengumuman: String(rows[i][7] || ""),
           jadwalDaftarUlang: String(rows[i][8] || "-"),
-          updatedAt: String(rows[i][9] || ""),
+          updatedAt: rows[i][9] ? formatDateTimeWib(rows[i][9]) : "",
           statusKirimPesan: String(rows[i][10] || "BELUM").trim() || "BELUM",
           statusCekSeleksi: String(rows[i][11] || "BELUM").trim() || "BELUM",
           statusUnduhSkhs: String(rows[i][12] || "BELUM").trim() || "BELUM"
@@ -2084,23 +2632,43 @@ function processForm(formObject) {
   const currentSettings = getSettingsFromSheet();
   const folderId = extractDriveFolderId(formObject.driveFolderUrl || currentSettings.driveFolderUrl);
 
-  let pdfUrl = formObject.pdfUrl || "";
+  let pdfUrl = (formObject.pdfUrl && formObject.pdfUrl.indexOf("/folders/") === -1 && formObject.pdfUrl.indexOf("/spreadsheets/") === -1) ? formObject.pdfUrl : "";
+  let savedFileId = "";
+  let fromClientPdf = false;
   const dateStr = Utilities.formatDate(new Date(), "Asia/Jakarta", "dd-MM-yyyy");
-  const pdfName = "Wawancara_" + (formObject.namaSiswa || "Siswa").replace(/\\s+/g, '_') + "_" + dateStr + ".pdf";
+  const pdfName = "Hasil_Wawancara_OTM_" + (formObject.idSiswa || "SPMB") + "_" + (formObject.namaSiswa || "Siswa").replace(/\\s+/g, '_') + ".pdf";
 
   try {
     const folder = DriveApp.getFolderById(folderId);
-    const htmlBody = createPDFTemplate(formObject, dateStr);
-    const blob = Utilities.newBlob(htmlBody, MimeType.HTML).setName(pdfName);
-    const pdfFile = folder.createFile(blob).getAs(MimeType.PDF);
-    const savedFile = folder.createFile(pdfFile);
-    savedFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-    pdfUrl = savedFile.getUrl();
-  } catch (e) {
-    if (!pdfUrl) {
-      pdfUrl = currentSettings.driveFolderUrl || ("https://docs.google.com/spreadsheets/d/" + ss.getId() + "/edit");
+    try {
+      const existingFiles = folder.getFilesByName(pdfName);
+      while (existingFiles.hasNext()) {
+        existingFiles.next().setTrashed(true);
+      }
+    } catch (cleanErr) {}
+
+    let savedFile = null;
+    if (formObject.pdfBase64 && typeof formObject.pdfBase64 === "string" && formObject.pdfBase64.length > 100) {
+      const b64Parts = formObject.pdfBase64.split(",");
+      const rawB64 = b64Parts.length > 1 ? b64Parts[1] : b64Parts[0];
+      const pdfBytes = Utilities.base64Decode(rawB64);
+      const pdfBlob = Utilities.newBlob(pdfBytes, MimeType.PDF, pdfName);
+      savedFile = folder.createFile(pdfBlob);
+      fromClientPdf = true;
+    } else {
+      const htmlBody = createPDFTemplate(formObject, dateStr);
+      const pdfBlob = Utilities.newBlob(htmlBody, MimeType.HTML, pdfName + ".html").getAs(MimeType.PDF).setName(pdfName);
+      savedFile = folder.createFile(pdfBlob);
     }
-  }
+
+    if (savedFile) {
+      savedFileId = savedFile.getId();
+      pdfUrl = "https://drive.google.com/file/d/" + savedFileId + "/view";
+      try {
+        savedFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      } catch (shareErr) {}
+    }
+  } catch (e) {}
 
   const recordData = {
     id: "HO-" + Date.now(),
@@ -2119,11 +2687,13 @@ function processForm(formObject) {
     ttdPewawancaraBase64: formObject.ttdPewawancaraBase64 || "",
     pdfUrl: pdfUrl,
     status: "selesai",
-    isTtdOrtuSigned: Boolean(formObject.ttdOrtuBase64)
+    isTtdOrtuSigned: Boolean(formObject.ttdOrtuBase64),
+    createdAt: formatDateTimeWib(formObject.createdAt || new Date()),
+    updatedAt: formatDateTimeWib(new Date())
   };
 
   upsertRowByKey(targetSheet, 1, formObject.idSiswa, [
-    new Date(),
+    formatDateTimeWib(formObject.createdAt || new Date()),
     formObject.idSiswa,
     formObject.namaSiswa,
     formObject.namaPanggilan,
@@ -2132,81 +2702,217 @@ function processForm(formObject) {
     pdfUrl,
     "selesai",
     formObject.ttdOrtuBase64 ? "YA" : "BELUM",
-    JSON.stringify(recordData)
+    safeJsonRecordString(recordData)
   ], 2);
 
   return {
-    message: "Sukses! Data tersimpan di Spreadsheet dan PDF telah dibuat di Folder Google Drive.",
-    pdfUrl: pdfUrl
+    message: "Sukses! Data tersimpan di Spreadsheet dan file PDF telah disimpan di Folder Google Drive.",
+    pdfUrl: pdfUrl,
+    fileId: savedFileId,
+    fromClientPdf: fromClientPdf
   };
 }
 
 function createPDFTemplate(data, dateStr) {
   const answers = typeof data.jsonAnswers === 'string' ? JSON.parse(data.jsonAnswers) : (data.jsonAnswers || []);
   let tableRows = "";
+  let currentSection = "";
 
   answers.forEach(function(item) {
-    if (item.question && item.question.includes("CATATAN KHUSUS")) {
+    if (item.question && item.question.toUpperCase().indexOf("CATATAN KHUSUS") !== -1) {
       return;
     }
     if (item.isHeader) {
-      tableRows += '<tr><td colspan="3" style="background-color: #065f46; color: white; font-weight: bold; text-align: center; padding: 8px;">' + item.question + '</td></tr>';
+      currentSection = String(item.question || "").toUpperCase();
+      tableRows += '<tr><td colspan="3" style="background-color: #064e3b; color: #ffffff; font-weight: bold; text-align: left; padding: 6px 10px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px;">' + item.question + '</td></tr>';
     } else {
+      const isDarkSection = currentSection.indexOf("E.") === 0 || currentSection.indexOf("F.") === 0 || currentSection.indexOf("G.") === 0;
+      const refBg = isDarkSection ? "#1e293b" : "#f8fafc";
+      const refColor = isDarkSection ? "#cbd5e1" : "#334155";
       tableRows += '<tr>' +
-        '<td style="width: 35%; padding: 6px; border: 1px solid #666; vertical-align: top;">' + (item.question || "-") + '</td>' +
-        '<td style="width: 30%; background-color: #f9f9f9; font-size: 11px; padding: 6px; border: 1px solid #666; vertical-align: top;">' + (item.refAnswer || "-") + '</td>' +
-        '<td style="width: 35%; padding: 6px; border: 1px solid #666; vertical-align: top;">' + (item.newAnswer || "-") + '</td>' +
+        '<td style="width: 34%; padding: 5px 8px; border: 1px solid #cbd5e1; vertical-align: top; font-weight: bold; color: #0f172a; font-size: 10px;">' + (item.question || "-") + '</td>' +
+        '<td style="width: 33%; background-color: ' + refBg + '; color: ' + refColor + '; font-size: 10px; padding: 5px 8px; border: 1px solid #cbd5e1; vertical-align: top;">' + (item.refAnswer || "-") + '</td>' +
+        '<td style="width: 33%; padding: 5px 8px; border: 1px solid #cbd5e1; vertical-align: top; font-weight: bold; color: #064e3b; background-color: #ecfdf5; font-size: 10px;">' + (item.newAnswer || "-") + '</td>' +
         '</tr>';
     }
   });
 
-  const ttdOrtuImg = data.ttdOrtuBase64 ? '<img src="' + data.ttdOrtuBase64 + '" style="max-height:70px; display:block; margin:0 auto;" />' : '<div class="ttd-space"></div>';
-  const ttdPewawancaraImg = data.ttdPewawancaraBase64 ? '<img src="' + data.ttdPewawancaraBase64 + '" style="max-height:70px; display:block; margin:0 auto;" />' : '<div class="ttd-space"></div>';
+  const ttdOrtuImg = data.ttdOrtuBase64 ? '<img src="' + data.ttdOrtuBase64 + '" style="max-height:65px; display:block; margin:0 auto;" />' : '<div class="ttd-space"></div>';
+  const ttdPewawancaraImg = data.ttdPewawancaraBase64 ? '<img src="' + data.ttdPewawancaraBase64 + '" style="max-height:65px; display:block; margin:0 auto;" />' : '<div class="ttd-space"></div>';
 
   return '<html><head><style>' +
-    'body { font-family: sans-serif; padding: 20px; font-size: 12px; }' +
-    '.header { text-align: center; margin-bottom: 20px; border-bottom: 3px double #333; padding-bottom: 10px; }' +
-    'h2, h3 { margin: 5px 0; }' +
-    '.biodata-box { margin-bottom: 20px; border: 1px solid #ddd; padding: 10px; background: #fdfdfd; }' +
-    '.biodata-row { display: flex; margin-bottom: 5px; }' +
-    '.label { width: 140px; font-weight: bold; }' +
-    '.val { flex: 1; }' +
-    'table { width: 100%; border-collapse: collapse; margin-top: 10px; }' +
-    'th, td { border: 1px solid #666; padding: 6px; vertical-align: top; }' +
-    'th { background-color: #ddd; text-align: center; font-weight: bold; }' +
-    '.ttd-container { margin-top: 40px; display: table; width: 100%; }' +
-    '.ttd-box { display: table-cell; text-align: center; width: 50%; vertical-align: bottom; }' +
-    '.ttd-space { height: 75px; }' +
-    '.ttd-line { border-top: 1px solid #000; width: 80%; margin: 0 auto; margin-top: 5px; }' +
+    'body { font-family: Arial, sans-serif; padding: 18px 24px; font-size: 11px; color: #0f172a; }' +
+    '.kop { text-align: center; border-bottom: 3px double #064e3b; padding-bottom: 10px; margin-bottom: 12px; }' +
+    '.kop-yayasan { font-size: 11px; font-weight: bold; color: #047857; letter-spacing: 1px; margin: 0; }' +
+    '.kop-sekolah { font-size: 18px; font-weight: 900; color: #064e3b; margin: 2px 0; }' +
+    '.kop-sub { font-size: 10px; font-weight: bold; color: #334155; margin: 2px 0; }' +
+    '.kop-alamat { font-size: 9px; color: #475569; margin: 2px 0; }' +
+    '.judul { text-align: center; margin-bottom: 12px; }' +
+    '.judul h3 { font-size: 13px; font-weight: 900; margin: 0; text-decoration: underline; color: #0f172a; }' +
+    '.judul p { font-size: 10px; color: #475569; margin: 3px 0 0 0; font-weight: bold; }' +
+    '.biodata-table { width: 100%; border-collapse: collapse; margin-bottom: 12px; background: #f8fafc; border: 1px solid #cbd5e1; }' +
+    '.biodata-table td { padding: 4px 8px; border: none; font-size: 10px; vertical-align: middle; }' +
+    'table.main-table { width: 100%; border-collapse: collapse; margin-top: 6px; }' +
+    'table.main-table th { background-color: #0f172a; color: #ffffff; text-align: left; font-weight: bold; padding: 6px 8px; font-size: 10px; border: 1px solid #0f172a; }' +
+    'table.main-table tr { page-break-inside: avoid; break-inside: avoid; }' +
+    '.ttd-container { margin-top: 24px; display: table; width: 100%; page-break-inside: avoid; break-inside: avoid; }' +
+    '.ttd-box { display: table-cell; text-align: center; width: 50%; vertical-align: bottom; font-size: 10px; page-break-inside: avoid; break-inside: avoid; }' +
+    '.ttd-space { height: 65px; }' +
+    '.ttd-line { border-top: 1px solid #0f172a; width: 75%; margin: 4px auto 0 auto; padding-top: 3px; font-weight: bold; }' +
+    '.pdf-footnote { margin-top: 16px; border-top: 1px solid #cbd5e1; padding-top: 6px; font-size: 8.5px; color: #64748b; text-align: left; }' +
     '</style></head><body>' +
-    '<div class="header">' +
-    '<h2>HASIL WAWANCARA ORANG TUA PENERIMAAN SISWA BARU</h2>' +
-    '<h3>SMPIT PONDOK DUTA</h3>' +
-    '<p>Tanggal Wawancara: ' + dateStr + '</p>' +
+    '<div class="kop">' +
+    '<p class="kop-yayasan">YAYASAN PERGURUAN ISLAM PONDOK DUTA</p>' +
+    '<p class="kop-sekolah">SMP ISLAM TERPADU PONDOK DUTA</p>' +
+    '<p class="kop-sub">Terakreditasi "A" BAN-PDM | NPSN: 20276180</p>' +
+    '<p class="kop-alamat">Jl. Duta Plaza No. 1, Perumahan Pondok Duta, Kel. Tugu, Kec. Cimanggis, Kota Depok, Jawa Barat 16451</p>' +
     '</div>' +
-    '<div class="biodata-box">' +
-    '<div class="biodata-row"><span class="label">Nama Siswa:</span> <span class="val">' + (data.namaSiswa || "-") + '</span></div>' +
-    '<div class="biodata-row"><span class="label">Nama Panggilan:</span> <span class="val">' + (data.namaPanggilan || "-") + '</span></div>' +
-    '<div class="biodata-row"><span class="label">Asal Sekolah:</span> <span class="val">' + (data.sekolahAsal || "-") + '</span></div>' +
-    '<div class="biodata-row"><span class="label">Nama Ayah:</span> <span class="val">' + (data.namaAyah || "-") + '</span></div>' +
-    '<div class="biodata-row"><span class="label">Nama Ibu:</span> <span class="val">' + (data.namaIbu || "-") + '</span></div>' +
-    '<div class="biodata-row"><span class="label">Pewawancara:</span> <span class="val">' + (data.namaPewawancara || "-") + '</span></div>' +
+    '<div class="judul">' +
+    '<h3>LEMBAR HASIL OBSERVASI &amp; WAWANCARA ORANG TUA CALON MURID</h3>' +
+    '<p>Nomor Dokumen: ' + (data.idSiswa || "-") + '/HW-OTM/SPMB-SMPIT/2027 &bull; Tanggal: ' + dateStr + '</p>' +
     '</div>' +
-    '<table><thead><tr><th>Pertanyaan / Topik</th><th>Data Awal / Jawaban Ortu (Ref)</th><th>Hasil Wawancara / Catatan</th></tr></thead>' +
+    '<table class="biodata-table">' +
+    '<tr><td style="width:18%;font-weight:bold;">No. Pendaftaran</td><td style="width:32%;">: ' + (data.idSiswa || "-") + '</td><td style="width:18%;font-weight:bold;">Nama Ayah</td><td style="width:32%;">: ' + (data.namaAyah || "-") + '</td></tr>' +
+    '<tr><td style="font-weight:bold;">Nama Calon Murid</td><td>: <b>' + (data.namaSiswa || "-") + '</b> (' + (data.namaPanggilan || "-") + ')</td><td style="font-weight:bold;">Nama Ibu</td><td>: ' + (data.namaIbu || "-") + '</td></tr>' +
+    '<tr><td style="font-weight:bold;">Asal Sekolah</td><td>: ' + (data.sekolahAsal || "-") + '</td><td style="font-weight:bold;">Pewawancara</td><td>: <b>' + (data.namaPewawancara || "-") + '</b></td></tr>' +
+    '</table>' +
+    '<table class="main-table"><thead><tr><th style="width:34%;">Topik / Pertanyaan Evaluasi</th><th style="width:33%;">Isian Kuesioner OTM (Ref)</th><th style="width:33%;">Hasil Wawancara / Konfirmasi</th></tr></thead>' +
     '<tbody>' + tableRows + '</tbody></table>' +
     '<div class="ttd-container">' +
-    '<div class="ttd-box">' + ttdOrtuImg + '<div class="ttd-line"></div><p>( Orang Tua / Wali )</p></div>' +
-    '<div class="ttd-box">' + ttdPewawancaraImg + '<div class="ttd-line"></div><p>( ' + (data.namaPewawancara || "Pewawancara") + ' )</p></div>' +
-    '</div></body></html>';
+    '<div class="ttd-box"><p style="margin:0 0 4px 0;">Mengetahui &amp; Menyetujui,<br/><b>Orang Tua / Wali Calon Murid</b></p>' + ttdOrtuImg + '<div class="ttd-line">' + (data.namaAyah || data.namaIbu || "Orang Tua / Wali") + '</div></div>' +
+    '<div class="ttd-box"><p style="margin:0 0 4px 0;">Depok, ' + dateStr + '<br/><b>Pewawancara SPMB</b></p>' + ttdPewawancaraImg + '<div class="ttd-line">' + (data.namaPewawancara || "Pewawancara") + '</div></div>' +
+    '</div>' +
+    '<div class="pdf-footnote">Hasil Wawancara OTM SPMB SMPIT Pondok Duta TP 2027/2028 &bull; ' + (data.namaSiswa || "-") + ' (' + (data.idSiswa || "-") + ') &bull; Sah terverifikasi digital.</div>' +
+    '</body></html>';
+<<<<<<< HEAD
+}
+
+function createObservasiSiswaPDFTemplate(data, dateStr) {
+  var rincianMapelParts = [];
+  if (data.nilaiMatematika !== undefined && data.nilaiMatematika !== "") rincianMapelParts.push("Matematika: " + data.nilaiMatematika);
+  if (data.nilaiIpa !== undefined && data.nilaiIpa !== "") rincianMapelParts.push("IPA: " + data.nilaiIpa);
+  if (data.nilaiBahasaIndonesia !== undefined && data.nilaiBahasaIndonesia !== "") rincianMapelParts.push("B. Indonesia: " + data.nilaiBahasaIndonesia);
+  if (data.nilaiBahasaInggris !== undefined && data.nilaiBahasaInggris !== "") rincianMapelParts.push("B. Inggris: " + data.nilaiBahasaInggris);
+  var rincianMapelHtml = rincianMapelParts.length > 0
+    ? '<div style="font-size:9px;color:#475569;margin-top:3px;">' + rincianMapelParts.join(' &bull; ') + '</div>'
+    : '';
+  var catatanRekomHtml = String(data.catatanPenguji || "-").replace(/\\n/g, "<br/>");
+
+  return '<html><head><style>' +
+    'body { font-family: Arial, sans-serif; padding: 20px 26px; font-size: 11px; color: #0f172a; }' +
+    '.kop { text-align: center; border-bottom: 3px double #064e3b; padding-bottom: 10px; margin-bottom: 12px; }' +
+    '.kop-yayasan { font-size: 11px; font-weight: bold; color: #047857; letter-spacing: 1px; margin: 0; }' +
+    '.kop-sekolah { font-size: 18px; font-weight: 900; color: #064e3b; margin: 2px 0; }' +
+    '.kop-sub { font-size: 10px; font-weight: bold; color: #334155; margin: 2px 0; }' +
+    '.kop-alamat { font-size: 9px; color: #475569; margin: 2px 0; }' +
+    '.judul { text-align: center; margin-bottom: 12px; }' +
+    '.judul h3 { font-size: 13px; font-weight: 900; margin: 0; text-decoration: underline; color: #0f172a; }' +
+    '.judul p { font-size: 10px; color: #475569; margin: 3px 0 0 0; font-weight: bold; }' +
+    '.info-table { width: 100%; border-collapse: collapse; margin-bottom: 12px; background: #f8fafc; border: 1px solid #cbd5e1; }' +
+    '.info-table td { padding: 5px 8px; font-size: 10px; vertical-align: top; }' +
+    'table.rubrik { width: 100%; border-collapse: collapse; margin-top: 6px; }' +
+    'table.rubrik th { background: #f1f5f9; border: 1px solid #cbd5e1; padding: 6px 8px; font-size: 10px; text-align: left; }' +
+    'table.rubrik td { border: 1px solid #cbd5e1; padding: 6px 8px; font-size: 10px; vertical-align: top; }' +
+    '.rekom-box { margin-top: 12px; padding: 10px 12px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 10px; line-height: 1.5; }' +
+    '.footer { margin-top: 18px; border-top: 1px solid #cbd5e1; padding-top: 8px; font-size: 9px; color: #475569; text-align: right; }' +
+    '</style></head><body>' +
+    '<div class="kop">' +
+    '<p class="kop-yayasan">YAYASAN PERGURUAN ISLAM PONDOK DUTA</p>' +
+    '<p class="kop-sekolah">SMPIT PONDOK DUTA</p>' +
+    '<p class="kop-sub">Terakreditasi "A" (BAN-PDM) | NPSN: 20276180</p>' +
+    '<p class="kop-alamat">Perumahan Pondok Duta, Jl. Duta Plaza No. 1, Kel. Tugu, Kec. Cimanggis, Kota Depok, Jawa Barat 16451</p>' +
+    '</div>' +
+    '<div class="judul">' +
+    '<h3>LEMBAR OBSERVASI CALON MURID BARU</h3>' +
+    '<p>No. Pendaftaran: ' + (data.noPendaftaran || "-") + ' &bull; Tanggal: ' + (data.tanggalObservasi || dateStr) + '</p>' +
+    '</div>' +
+    '<table class="info-table">' +
+    '<tr><td style="width:18%;font-weight:bold;">No. Pendaftaran</td><td style="width:32%;">: ' + (data.noPendaftaran || "-") + '</td><td style="width:18%;font-weight:bold;">NISN</td><td style="width:32%;">: ' + (data.nisn || "-") + '</td></tr>' +
+    '<tr><td style="font-weight:bold;">Nama Calon Murid</td><td>: <b>' + (data.namaSiswa || "-") + '</b></td><td style="font-weight:bold;">Asal SD/MI</td><td>: ' + (data.asalSekolah || "-") + '</td></tr>' +
+    '<tr><td style="font-weight:bold;">Guru / Penguji</td><td>: ' + (data.namaPenguji || "-") + '</td><td style="font-weight:bold;">Batas Daftar Ulang</td><td>: ' + (data.rekomendasi === "Tidak Diterima" ? "-" : (data.tanggalMaksimalDaftarUlang || "-")) + '</td></tr>' +
+    '</table>' +
+    '<table class="rubrik"><thead><tr>' +
+    '<th style="width:6%;text-align:center;">No</th><th style="width:30%;">Komponen Observasi Siswa</th><th style="width:14%;text-align:center;">Skor (0-100)</th><th>Catatan &amp; Rubrik Evaluasi Penguji</th>' +
+    '</tr></thead><tbody>' +
+    '<tr><td style="text-align:center;">1</td><td><b>Tahsin &amp; Tajwid Al-Qur&#39;an</b></td><td style="text-align:center;font-weight:bold;color:#047857;">' + (data.nilaiTahsin || 0) + '</td><td>' + (data.catatanTahsin || "-") + '</td></tr>' +
+    '<tr><td style="text-align:center;">2</td><td><b>Tahfidz (Hafalan Al-Qur&#39;an)</b><br/><span style="font-size:9px;color:#64748b;">Diuji: ' + (data.juzDiuji || "Juz 30") + '</span></td><td style="text-align:center;font-weight:bold;color:#047857;">' + (data.nilaiTahfidz || 0) + '</td><td>' + (data.catatanTahfidz || "-") + '</td></tr>' +
+    '<tr><td style="text-align:center;">3</td><td><b>Karakter, Adab &amp; Kemandirian</b></td><td style="text-align:center;font-weight:bold;color:#047857;">' + (data.nilaiKarakterAdab || 0) + '</td><td>' + (data.catatanKarakterAdab || "-") + '</td></tr>' +
+    '<tr><td style="text-align:center;">4</td><td><b>Potensi Akademik Dasar</b>' + rincianMapelHtml + '</td><td style="text-align:center;font-weight:bold;color:#047857;">' + (data.nilaiAkademikDasar || 0) + '</td><td>' + (data.catatanAkademikDasar || "-") + '</td></tr>' +
+    '<tr><td style="text-align:center;">5</td><td><b>Psikotes &amp; Potensi Belajar</b></td><td style="text-align:center;font-weight:bold;color:#047857;">' + (data.nilaiPsikotes !== undefined && data.nilaiPsikotes !== "" ? data.nilaiPsikotes : "-") + '</td><td>' + (data.catatanPsikotes || "-") + '</td></tr>' +
+    '<tr style="background:#f8fafc;font-weight:bold;"><td colspan="2" style="text-align:right;">TOTAL SKOR / RATA-RATA:</td><td style="text-align:center;color:#064e3b;">' + (data.totalSkor || 0) + ' / ' + (data.rataRata || 0) + '</td><td>Rekomendasi Penguji: <span style="text-transform:uppercase;color:#065f46;">' + (data.rekomendasi || "-") + '</span></td></tr>' +
+    '</tbody></table>' +
+    '<div class="rekom-box"><b>Catatan Rekomendasi (HRD Pendidikan &bull; Psikolog Pendidikan &bull; Pakar Akademisi):</b><div style="margin-top:4px;">' + catatanRekomHtml + '</div></div>' +
+    '<div class="footer"><b>Depok, ' + (data.tanggalObservasi || dateStr) + '</b><br/>Tim Penguji SPMB SMPIT Pondok Duta</div>' +
+    '</body></html>';
+=======
+>>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
 }
 
 function processObservasiSiswa(data) {
   setupSheets();
   const ss = getSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_SISWA_OBS);
+  const currentSettings = getSettingsFromSheet();
+  const folderId = extractDriveFolderId(data.driveFolderUrl || currentSettings.driveFolderUrl);
+
+  let pdfUrl = (data.pdfUrl && String(data.pdfUrl).indexOf("drive.google.com") !== -1 && String(data.pdfUrl).indexOf("/folders/") === -1 && String(data.pdfUrl).indexOf("/spreadsheets/") === -1)
+    ? String(data.pdfUrl).trim()
+    : "";
+  let savedFileId = "";
+  let fromClientPdf = false;
+  const dateStr = Utilities.formatDate(new Date(), "Asia/Jakarta", "dd-MM-yyyy");
+  const pdfName = "Lembar_Observasi_Siswa_" + String(data.noPendaftaran || "SPMB").replace(/[^a-zA-Z0-9_-]/g, "_") + "_" + String(data.namaSiswa || "Murid").replace(/\\s+/g, "_") + ".pdf";
+
+  if (!pdfUrl) {
+    try {
+      const folder = DriveApp.getFolderById(folderId);
+      try {
+        const existingFiles = folder.getFilesByName(pdfName);
+        while (existingFiles.hasNext()) {
+          existingFiles.next().setTrashed(true);
+        }
+      } catch (cleanErr) {}
+
+      let savedFile = null;
+      if (data.pdfBase64 && typeof data.pdfBase64 === "string" && data.pdfBase64.length > 100) {
+        const b64Parts = data.pdfBase64.split(",");
+        const rawB64 = b64Parts.length > 1 ? b64Parts[1] : b64Parts[0];
+        const pdfBytes = Utilities.base64Decode(rawB64);
+        const pdfBlob = Utilities.newBlob(pdfBytes, MimeType.PDF, pdfName);
+        savedFile = folder.createFile(pdfBlob);
+        fromClientPdf = true;
+      } else {
+        const htmlBody = createObservasiSiswaPDFTemplate(data, dateStr);
+        const pdfBlob = Utilities.newBlob(htmlBody, MimeType.HTML, pdfName + ".html").getAs(MimeType.PDF).setName(pdfName);
+        savedFile = folder.createFile(pdfBlob);
+      }
+
+      if (savedFile) {
+        savedFileId = savedFile.getId();
+        pdfUrl = "https://drive.google.com/file/d/" + savedFileId + "/view";
+        try {
+          savedFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        } catch (shareErr) {}
+      }
+    } catch (driveErr) {}
+  }
+
+  var cleanDataForJson = {};
+  Object.keys(data || {}).forEach(function(k) {
+    if (k !== "pdfBase64" && k !== "imgBase64" && k !== "action" && k !== "driveFolderUrl") {
+      cleanDataForJson[k] = data[k];
+    }
+  });
+  cleanDataForJson.pdfUrl = pdfUrl;
+
+  var nMtk = data.nilaiMatematika !== undefined && data.nilaiMatematika !== null ? data.nilaiMatematika : (data.rincianAkademik && data.rincianAkademik.matematika !== undefined ? data.rincianAkademik.matematika : "");
+  var nIpa = data.nilaiIpa !== undefined && data.nilaiIpa !== null ? data.nilaiIpa : (data.rincianAkademik && data.rincianAkademik.ipa !== undefined ? data.rincianAkademik.ipa : "");
+  var nBindo = data.nilaiBahasaIndonesia !== undefined && data.nilaiBahasaIndonesia !== null ? data.nilaiBahasaIndonesia : (data.rincianAkademik && data.rincianAkademik.bahasaIndonesia !== undefined ? data.rincianAkademik.bahasaIndonesia : "");
+  var nBing = data.nilaiBahasaInggris !== undefined && data.nilaiBahasaInggris !== null ? data.nilaiBahasaInggris : (data.rincianAkademik && data.rincianAkademik.bahasaInggris !== undefined ? data.rincianAkademik.bahasaInggris : "");
+  var nPsikotes = data.nilaiPsikotes !== undefined && data.nilaiPsikotes !== null ? data.nilaiPsikotes : "";
 
   upsertRowByKey(sheet, 1, data.noPendaftaran, [
-    new Date(),
+    formatDateTimeWib(data.createdAt || new Date()),
     data.noPendaftaran || "",
     data.namaSiswa || "",
     data.namaPenguji || "",
@@ -2223,8 +2929,19 @@ function processObservasiSiswa(data) {
     data.rataRata || 0,
     data.rekomendasi || "Diterima",
     data.catatanPenguji || "",
+<<<<<<< HEAD
+    pdfUrl,
+    safeJsonRecordString(cleanDataForJson),
+    nMtk,
+    nIpa,
+    nBindo,
+    nBing,
+    nPsikotes,
+    data.catatanPsikotes || ""
+=======
     data.pdfUrl || "",
-    JSON.stringify(data)
+    safeJsonRecordString(data)
+>>>>>>> 9493a3ca0d9ca2fc035b3f5dbce2d79fa9982a3f
   ], 2);
 
   const lulusSheet = ss.getSheetByName(SHEET_KELULUSAN);
@@ -2269,12 +2986,18 @@ function processObservasiSiswa(data) {
     data.rataRata || 0,
     pesan,
     jadwalDaftarUlangVal,
-    new Date().toISOString(),
+    formatDateTimeWib(new Date()),
     existingKirim,
     existingCek,
     existingUnduh
   ], 2);
 
-  return { success: true, message: "Observasi Siswa & Status Kelulusan berhasil disimpan di Spreadsheet!" };
+  return {
+    success: true,
+    pdfUrl: pdfUrl,
+    fileId: savedFileId,
+    fromClientPdf: fromClientPdf,
+    message: "Observasi Siswa, rincian 4 mapel akademik, dan PDF resmi berhasil disimpan!"
+  };
 }
 `;

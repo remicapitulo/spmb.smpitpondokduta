@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="108" viewBox="0 0 160 108" fill="none">
+  <rect width="160" height="108" rx="10" fill="#FFFFFF"/>
+  <!-- Subtle ground surface line -->
+  <line x1="22" y1="88" x2="138" y2="88" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>
+  <!-- Inverted triangle resting on vertex -->
+  <polygon points="44,20 116,20 80,86" fill="#FEF2F2" stroke="#DC2626" stroke-width="3" stroke-linejoin="round"/>
+</svg>

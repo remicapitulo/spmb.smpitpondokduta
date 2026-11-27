@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="104" viewBox="0 0 160 104" fill="none">
+  <rect width="160" height="104" rx="10" fill="#FFFFFF"/>
+  <!-- 90-degree bent arrow pointing LEFT -->
+  <path d="M116 86 V42 C116 37 112 33 107 33 H72 V18 L40 45 L72 72 V57 H93 V86 H116 Z" fill="#FEF2F2" stroke="#DC2626" stroke-width="3" stroke-linejoin="round"/>
+</svg>

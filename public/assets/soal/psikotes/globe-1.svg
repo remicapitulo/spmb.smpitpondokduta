@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="108" viewBox="0 0 160 108" fill="none">
+  <defs>
+    <clipPath id="earthClip">
+      <circle cx="80" cy="54" r="38"/>
+    </clipPath>
+  </defs>
+  <rect width="160" height="108" rx="10" fill="#FFFFFF"/>
+  <!-- Ocean sphere -->
+  <circle cx="80" cy="54" r="38" fill="#38BDF8"/>
+  <!-- Stylized continents -->
+  <g clip-path="url(#earthClip)">
+    <path d="M52 24 C60 22 69 27 68 35 C67 42 58 43 56 50 C54 57 62 63 59 71 C56 78 46 76 42 68 C38 60 40 31 52 24 Z" fill="#22C55E"/>
+    <path d="M84 20 C95 19 109 25 113 36 C117 45 107 52 101 55 C94 58 95 69 102 74 C107 78 100 88 90 86 C80 84 78 72 80 63 C82 54 73 48 75 37 C77 27 76 21 84 20 Z" fill="#22C55E"/>
+    <circle cx="72" cy="79" r="5" fill="#22C55E"/>
+    <!-- Subtle inner highlight -->
+    <circle cx="67" cy="40" r="26" fill="#FFFFFF" opacity="0.16"/>
+  </g>
+  <circle cx="80" cy="54" r="38" stroke="#0F172A" stroke-width="2.6"/>
+</svg>

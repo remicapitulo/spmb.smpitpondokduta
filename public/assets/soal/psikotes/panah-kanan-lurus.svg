@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="104" viewBox="0 0 160 104" fill="none">
+  <rect width="160" height="104" rx="10" fill="#FFFFFF"/>
+  <!-- Long straight horizontal arrow pointing RIGHT -->
+  <path d="M24 41 H96 V26 L136 52 L96 78 V63 H24 V41 Z" fill="#EF4444" stroke="#991B1B" stroke-width="2.6" stroke-linejoin="round"/>
+</svg>

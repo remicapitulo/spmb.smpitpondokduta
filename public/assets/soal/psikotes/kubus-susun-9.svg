@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="324" height="236" viewBox="0 0 324 236" fill="none">
+  <rect width="324" height="236" rx="12" fill="#FFFFFF"/>
+  <!-- Soft isometric shadow beneath base -->
+  <polygon points="180,148 252,188 144,228 72,188" fill="#F1F5F9"/>
+
+  <!-- Isometric 9-cube stack: Base 3x2 (6 cubes) + Top tier L-shape (3 cubes: back-corner, back-right, mid-left) -->
+  <!-- Draw order: back-to-front (gx+gy ascending), bottom-to-top (gz ascending) -->
+
+  <!-- Cube (0,0,0): origin=(180,70) -->
+  <g stroke="#334155" stroke-width="1.8" stroke-linejoin="round">
+    <polygon points="180,70 216,90 180,110 144,90" fill="#F8FAFC"/>
+    <polygon points="144,90 180,110 180,150 144,130" fill="#E2E8F0"/>
+    <polygon points="180,110 216,90 216,130 180,150" fill="#CBD5E1"/>
+  </g>
+
+  <!-- Cube (0,0,1): cx=180, cy=30 -->
+  <g stroke="#334155" stroke-width="1.8" stroke-linejoin="round">
+    <polygon points="180,30 216,50 180,70 144,50" fill="#F8FAFC"/>
+    <polygon points="144,50 180,70 180,110 144,90" fill="#E2E8F0"/>
+    <polygon points="180,70 216,50 216,90 180,110" fill="#CBD5E1"/>
+  </g>
+
+  <!-- Cube (1,0,0): cx=144, cy=90 -->
+  <g stroke="#334155" stroke-width="1.8" stroke-linejoin="round">
+    <polygon points="144,90 180,110 144,130 108,110" fill="#F8FAFC"/>
+    <polygon points="108,110 144,130 144,170 108,150" fill="#E2E8F0"/>
+    <polygon points="144,130 180,110 180,150 144,170" fill="#CBD5E1"/>
+  </g>
+
+  <!-- Cube (1,0,1): cx=144, cy=50 -->
+  <g stroke="#334155" stroke-width="1.8" stroke-linejoin="round">
+    <polygon points="144,50 180,70 144,90 108,70" fill="#F8FAFC"/>
+    <polygon points="108,70 144,90 144,130 108,110" fill="#E2E8F0"/>
+    <polygon points="144,90 180,70 180,110 144,130" fill="#CBD5E1"/>
+  </g>
+
+  <!-- Cube (0,1,0): cx=216, cy=90 -->
+  <g stroke="#334155" stroke-width="1.8" stroke-linejoin="round">
+    <polygon points="216,90 252,110 216,130 180,110" fill="#F8FAFC"/>
+    <polygon points="180,110 216,130 216,170 180,150" fill="#E2E8F0"/>
+    <polygon points="216,130 252,110 252,150 216,170" fill="#CBD5E1"/>
+  </g>
+
+  <!-- Cube (0,1,1): cx=216, cy=50 -->
+  <g stroke="#334155" stroke-width="1.8" stroke-linejoin="round">
+    <polygon points="216,50 252,70 216,90 180,70" fill="#F8FAFC"/>
+    <polygon points="180,70 216,90 216,130 180,110" fill="#E2E8F0"/>
+    <polygon points="216,90 252,70 252,110 216,130" fill="#CBD5E1"/>
+  </g>
+
+  <!-- Cube (2,0,0): cx=108, cy=110 -->
+  <g stroke="#334155" stroke-width="1.8" stroke-linejoin="round">
+    <polygon points="108,110 144,130 108,150 72,130" fill="#F8FAFC"/>
+    <polygon points="72,130 108,150 108,190 72,170" fill="#E2E8F0"/>
+    <polygon points="108,150 144,130 144,170 108,190" fill="#CBD5E1"/>
+  </g>
+
+  <!-- Cube (1,1,0): cx=180, cy=110 -->
+  <g stroke="#334155" stroke-width="1.8" stroke-linejoin="round">
+    <polygon points="180,110 216,130 180,150 144,130" fill="#F8FAFC"/>
+    <polygon points="144,130 180,150 180,190 144,170" fill="#E2E8F0"/>
+    <polygon points="180,150 216,130 216,170 180,190" fill="#CBD5E1"/>
+  </g>
+
+  <!-- Cube (2,1,0): cx=144, cy=130 -->
+  <g stroke="#334155" stroke-width="1.8" stroke-linejoin="round">
+    <polygon points="144,130 180,150 144,170 108,150" fill="#F8FAFC"/>
+    <polygon points="108,150 144,170 144,210 108,190" fill="#E2E8F0"/>
+    <polygon points="144,170 180,150 180,190 144,210" fill="#CBD5E1"/>
+  </g>
+</svg>

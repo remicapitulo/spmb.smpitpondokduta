@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="108" viewBox="0 0 160 108" fill="none">
+  <rect width="160" height="108" rx="10" fill="#FFFFFF"/>
+  <!-- Clean wireframe latitude/longitude globe -->
+  <circle cx="80" cy="54" r="38" fill="#F0F9FF" stroke="#0F172A" stroke-width="2.6"/>
+  <ellipse cx="80" cy="54" rx="20" ry="38" stroke="#0369A1" stroke-width="2.2"/>
+  <line x1="80" y1="16" x2="80" y2="92" stroke="#0369A1" stroke-width="2.2"/>
+  <line x1="42" y1="54" x2="118" y2="54" stroke="#0369A1" stroke-width="2.2"/>
+  <path d="M47 36 Q80 44 113 36" stroke="#0369A1" stroke-width="2" fill="none"/>
+  <path d="M47 72 Q80 64 113 72" stroke="#0369A1" stroke-width="2" fill="none"/>
+</svg>

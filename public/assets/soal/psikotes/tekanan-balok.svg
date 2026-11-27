@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="108" viewBox="0 0 160 108" fill="none">
+  <rect width="160" height="108" rx="10" fill="#FFFFFF"/>
+  <!-- Subtle ground surface line -->
+  <line x1="22" y1="88" x2="138" y2="88" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>
+  <!-- 3D rectangular prism (balok) resting flat -->
+  <g stroke="#334155" stroke-width="2.4" stroke-linejoin="round">
+    <polygon points="32,44 108,44 128,28 52,28" fill="#F1F5F9"/>
+    <rect x="32" y="44" width="76" height="42" fill="#FFFFFF"/>
+    <polygon points="108,44 128,28 128,70 108,86" fill="#CBD5E1"/>
+  </g>
+</svg>

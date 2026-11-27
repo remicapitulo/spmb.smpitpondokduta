@@ -30,82 +30,83 @@ export const PanduanDeployModal: React.FC<Props> = ({ isOpen, onClose }) => {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const tabs = [
+    {
+      id: 'gas' as const,
+      label: '1. Google Sheets & GAS API',
+      icon: FileSpreadsheet,
+    },
+    {
+      id: 'netlify' as const,
+      label: '2. Deployment ke Netlify',
+      icon: Globe,
+    },
+    {
+      id: 'github' as const,
+      label: '3. Struktur Repository GitHub',
+      icon: Github,
+    },
+    {
+      id: 'pwa' as const,
+      label: '4. Pengujian & Instalasi PWA',
+      icon: Download,
+    },
+  ];
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-      <div className="w-full max-w-4xl rounded-2xl bg-white shadow-2xl border border-slate-100 flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/65 backdrop-blur-sm p-3 sm:p-4 animate-in fade-in duration-200">
+      <div className="w-full max-w-4xl rounded-2xl bg-white shadow-2xl border border-slate-200 flex flex-col max-h-[90vh] overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50 rounded-t-2xl">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-emerald-600 text-white shadow-sm">
+        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-slate-200 bg-slate-50 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2.5 rounded-xl bg-emerald-600 text-white shadow-sm shrink-0">
               <Layers className="w-5 h-5" />
             </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-800">
-                Panduan Arsitektur & Deployment SPMB Pondok Duta
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-bold text-slate-800 truncate">
+                Panduan Arsitektur &amp; Deployment SPMB Pondok Duta
               </h2>
-              <p className="text-xs text-slate-500">
-                Langkah demi langkah: GitHub, Netlify, Google Apps Script & PWA
+              <p className="text-xs text-slate-500 truncate">
+                Langkah demi langkah: GitHub, Netlify, Google Apps Script &amp; PWA
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 transition"
+            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 transition shrink-0 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex border-b border-slate-200 px-6 bg-white gap-2 overflow-x-auto text-xs font-semibold">
-          <button
-            onClick={() => setActiveTab('gas')}
-            className={`py-3 px-3.5 border-b-2 flex items-center gap-2 transition ${
-              activeTab === 'gas'
-                ? 'border-emerald-600 text-emerald-700 font-bold'
-                : 'border-transparent text-slate-500 hover:text-slate-700'
-            }`}
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>1. Google Sheets & GAS API</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('netlify')}
-            className={`py-3 px-3.5 border-b-2 flex items-center gap-2 transition ${
-              activeTab === 'netlify'
-                ? 'border-emerald-600 text-emerald-700 font-bold'
-                : 'border-transparent text-slate-500 hover:text-slate-700'
-            }`}
-          >
-            <Globe className="w-4 h-4" />
-            <span>2. Deployment ke Netlify</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('github')}
-            className={`py-3 px-3.5 border-b-2 flex items-center gap-2 transition ${
-              activeTab === 'github'
-                ? 'border-emerald-600 text-emerald-700 font-bold'
-                : 'border-transparent text-slate-500 hover:text-slate-700'
-            }`}
-          >
-            <Github className="w-4 h-4" />
-            <span>3. Struktur Repository GitHub</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('pwa')}
-            className={`py-3 px-3.5 border-b-2 flex items-center gap-2 transition ${
-              activeTab === 'pwa'
-                ? 'border-emerald-600 text-emerald-700 font-bold'
-                : 'border-transparent text-slate-500 hover:text-slate-700'
-            }`}
-          >
-            <Download className="w-4 h-4" />
-            <span>4. Pengujian & Instalasi PWA</span>
-          </button>
+        <div className="bg-slate-100/90 border-b border-slate-200 px-4 sm:px-6 py-2.5 shrink-0">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`px-3 py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? 'bg-emerald-600 text-white font-bold shadow-xs'
+                      : 'bg-white hover:bg-emerald-50/70 text-slate-600 hover:text-emerald-800 font-semibold border border-slate-200/80'
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-emerald-600'}`} />
+                  <span className="truncate">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Content Body */}
-        <div className="p-6 overflow-y-auto space-y-4 text-xs text-slate-700 leading-relaxed flex-1">
+        <div className="p-5 sm:p-6 overflow-y-auto space-y-4 text-xs text-slate-700 leading-relaxed flex-1">
           {activeTab === 'gas' && (
             <div className="space-y-4">
               <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900">
@@ -350,13 +351,14 @@ export const PanduanDeployModal: React.FC<Props> = ({ isOpen, onClose }) => {
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 border-t border-slate-100 bg-slate-50 flex items-center justify-between rounded-b-2xl">
+        <div className="px-5 sm:px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
           <span className="text-[11px] text-slate-500">
             Sistem Penerimaan Murid Baru (SPMB) SMPIT Pondok Duta
           </span>
           <button
+            type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition"
+            className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition cursor-pointer"
           >
             Tutup Panduan
           </button>
