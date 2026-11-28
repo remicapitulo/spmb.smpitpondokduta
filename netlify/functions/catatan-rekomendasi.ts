@@ -1,0 +1,42 @@
+import {
+  runCatatanRekomendasiAi,
+  CatatanRekomendasiRequest,
+} from '../../server/catatanRekomendasiAi';
+
+export default async function handler(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+      },
+    });
+  }
+
+  if (req.method !== 'POST') {
+    return Response.json(
+      { error: 'Method Not Allowed. Gunakan POST.' },
+      { status: 405 }
+    );
+  }
+
+  try {
+    const body = (await req.json().catch(() => ({}))) as CatatanRekomendasiRequest;
+    const result = await runCatatanRekomendasiAi(body);
+    return Response.json(result.payload, {
+      status: result.status,
+      headers: {
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch (err: any) {
+    return Response.json(
+      {
+        error: `Gagal memproses Catatan Rekomendasi AI: ${err?.message || 'Terjadi kendala pada Netlify Function.'}`,
+      },
+      { status: 500 }
+    );
+  }
+}
