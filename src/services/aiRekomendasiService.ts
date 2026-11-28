@@ -92,12 +92,23 @@ export async function generateCatatanRekomendasiAi(
     },
   };
 
-  const response = await fetch('/api/ai/catatan-rekomendasi', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal,
-  });
+  const postToEndpoint = async (url: string) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+
+  let response = await postToEndpoint('/api/ai/catatan-rekomendasi');
+
+  // Fallback langsung ke endpoint Netlify Function jika rewrite /api belum ter-mapping
+  if (response.status === 404 || response.status === 405) {
+    const netlifyResponse = await postToEndpoint('/.netlify/functions/catatan-rekomendasi');
+    if (netlifyResponse.status !== 404) {
+      response = netlifyResponse;
+    }
+  }
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data?.success || !data?.catatanRekomendasi) {

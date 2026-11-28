@@ -1,3 +1,4 @@
+import process from 'node:process';
 import {
   runCatatanRekomendasiAi,
   CatatanRekomendasiRequest,
@@ -24,7 +25,11 @@ export default async function handler(req: Request): Promise<Response> {
 
   try {
     const body = (await req.json().catch(() => ({}))) as CatatanRekomendasiRequest;
-    const result = await runCatatanRekomendasiAi(body);
+    const netlifyEnv = (globalThis as any)?.Netlify?.env;
+    const apiKey =
+      (typeof netlifyEnv?.get === 'function' ? netlifyEnv.get('GEMINI_API_KEY') : undefined) ||
+      process.env.GEMINI_API_KEY;
+    const result = await runCatatanRekomendasiAi(body, apiKey);
     return Response.json(result.payload, {
       status: result.status,
       headers: {
