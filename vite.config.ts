@@ -11,39 +11,9 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
-        manifest: {
-          id: '/',
-          name: 'SPMB SMPIT Pondok Duta',
-          short_name: 'SPMB PD',
-          description: 'Sistem Penerimaan Murid Baru SMPIT Pondok Duta - Aplikasi PWA Pendaftaran & Observasi',
-          theme_color: '#047857',
-          background_color: '#ffffff',
-          display: 'standalone',
-          orientation: 'any',
-          start_url: '/',
-          scope: '/',
-          icons: [
-            {
-              src: '/pwa-192x192.png?v=4',
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-512x512.png?v=4',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-maskable-512x512.png?v=4',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-        },
+        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg', 'manifest.json'],
+        // Gunakan /public/manifest.json (di-link tunggal via index.html) agar tidak ada 2 tag <link rel="manifest"> bentrok di production
+        manifest: false,
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/api\//, /^\/\.netlify\//],

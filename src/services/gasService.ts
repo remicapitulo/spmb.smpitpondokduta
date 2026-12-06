@@ -9,7 +9,8 @@ import {
   DataIndukSiswa,
   PembiayaanCategory,
   MuridLulusWaItem,
-  getAcademicYear
+  getAcademicYear,
+  getAcademicYearFolderCode
 } from '../types';
 import { 
   DEFAULT_PEMBIAYAAN_LIST, 
@@ -19,6 +20,16 @@ import {
 } from './pembiayaanData';
 import { DEFAULT_SPREADSHEET_ID, DEFAULT_GAS_WEB_APP_URL, DEFAULT_DRIVE_FOLDER_URL } from './gasCodeSnippet';
 import { extractTesPotensiSummary } from '../utils/tesPotensiSummary';
+
+const LEGACY_DRIVE_FOLDER_ID = '1jAcyugqheVYkOG-RnuuqQgeUMvfwrVEo';
+
+export function normalizeDriveFolderUrl(url?: string): string {
+  const clean = String(url || '').trim();
+  if (!clean || clean.includes(LEGACY_DRIVE_FOLDER_ID)) {
+    return DEFAULT_DRIVE_FOLDER_URL;
+  }
+  return clean;
+}
 
 export interface AppSettingsConfig {
   driveFolderUrl: string;
@@ -176,7 +187,8 @@ export const DATA_INDUK_HEADERS: string[] = [
   "Tahun Pelajaran",
   "Tanggal Diterima",
   "Catatan Khusus",
-  "Updated At"
+  "Updated At",
+  "Link PDF Buku Induk"
 ];
 
 // Header Kolom Database Sheet "Kelulusan" (13 Kolom Resmi termasuk 3 Kolom Status Pengumuman per Baris Siswa)
@@ -771,10 +783,11 @@ export function convertDataSiswaToDataInduk(siswa: DataSiswa, nis = '', noUrut?:
     emailWali: siswa.emailWali || '-',
     statusHubunganWali: siswa.statusHubunganWali || '-',
     statusKelulusan: 'LULUS',
-    tahunPelajaran: '2027/2028',
+    tahunPelajaran: getAcademicYear(),
     tanggalDiterima: formatDateOnlyWib(new Date()),
     catatanKhusus: '-',
-    updatedAt: formatDateTimeWib()
+    updatedAt: formatDateTimeWib(),
+    linkPdfBukuInduk: ''
   };
 }
 
@@ -1127,7 +1140,7 @@ export const gasService = {
         const parsed = JSON.parse(raw);
         const rawNik = String(parsed.kepalaSekolahNik || savedKepsekNik || defaultNik).replace(/^NIK[\.\:\s]*/i, '').trim() || defaultNik;
         return {
-          driveFolderUrl: parsed.driveFolderUrl || DEFAULT_DRIVE_FOLDER_URL,
+          driveFolderUrl: normalizeDriveFolderUrl(parsed.driveFolderUrl),
           logoUrl: parsed.logoUrl || '/logo-smpit-pondok-duta.png',
           logoDriveUrl: parsed.logoDriveUrl || '',
           heroPhotoUrl: parsed.heroPhotoUrl !== undefined ? parsed.heroPhotoUrl : legacyHero,
@@ -1196,6 +1209,9 @@ export const gasService = {
     const updated: AppSettingsConfig = {
       ...current,
       ...partial,
+      driveFolderUrl: normalizeDriveFolderUrl(
+        partial.driveFolderUrl !== undefined ? partial.driveFolderUrl : current.driveFolderUrl
+      ),
       logoUrl: safeLogo,
       heroPhotoUrl: safeHero,
       kepalaSekolahNama: cleanKepsekNama,
@@ -1344,10 +1360,15 @@ export const gasService = {
         const resolvedKepsekNik = String(remote.kepalaSekolahNik || localSettings.kepalaSekolahNik || '03.13.01.13').replace(/^NIK[\.\:\s]*/i, '').trim() || '03.13.01.13';
         const resolvedTglPengesahan = (remote.tanggalPengesahan || localSettings.tanggalPengesahan || '22 Desember 2027').trim();
 
-        if (needAutoPushHero || needAutoPushLogo || needAutoPushKepsek) {
+        const needAutoMigrateDriveFolder = Boolean(
+          remote.driveFolderUrl && String(remote.driveFolderUrl).includes(LEGACY_DRIVE_FOLDER_ID)
+        );
+        const resolvedDriveFolderUrl = normalizeDriveFolderUrl(remote.driveFolderUrl || localSettings.driveFolderUrl);
+
+        if (needAutoPushHero || needAutoPushLogo || needAutoPushKepsek || needAutoMigrateDriveFolder) {
           const pushed = await this.saveAppSettings(
             {
-              driveFolderUrl: remote.driveFolderUrl || localSettings.driveFolderUrl || DEFAULT_DRIVE_FOLDER_URL,
+              driveFolderUrl: resolvedDriveFolderUrl,
               logoUrl: remote.logoUrl || localSettings.logoUrl || '',
               heroPhotoUrl: remote.heroPhotoUrl || localSettings.heroPhotoUrl || '',
               heroCropMode: (remote.heroCropMode as 'cutout' | 'full') || localSettings.heroCropMode || 'cutout',
@@ -1361,7 +1382,7 @@ export const gasService = {
         }
 
         const merged: AppSettingsConfig = {
-          driveFolderUrl: remote.driveFolderUrl || localSettings.driveFolderUrl || DEFAULT_DRIVE_FOLDER_URL,
+          driveFolderUrl: resolvedDriveFolderUrl,
           logoUrl: remote.logoUrl || localSettings.logoUrl || '',
           logoDriveUrl: remote.logoDriveUrl || localSettings.logoDriveUrl || '',
           heroPhotoUrl: remote.heroPhotoUrl || localSettings.heroPhotoUrl || '',
@@ -1728,8 +1749,11 @@ export const gasService = {
             const resolvedKepsekNik = String(db.settings.kepalaSekolahNik || currentSettings.kepalaSekolahNik || '03.13.01.13').replace(/^NIK[\.\:\s]*/i, '').trim() || '03.13.01.13';
             const resolvedTglPengesahan = (db.settings.tanggalPengesahan || currentSettings.tanggalPengesahan || '22 Desember 2027').trim();
 
+            const needAutoMigrateDriveFolder = Boolean(
+              db.settings.driveFolderUrl && String(db.settings.driveFolderUrl).includes(LEGACY_DRIVE_FOLDER_ID)
+            );
             const mergedSettings: AppSettingsConfig = {
-              driveFolderUrl: db.settings.driveFolderUrl || currentSettings.driveFolderUrl || DEFAULT_DRIVE_FOLDER_URL,
+              driveFolderUrl: normalizeDriveFolderUrl(db.settings.driveFolderUrl || currentSettings.driveFolderUrl),
               logoUrl: db.settings.logoUrl || currentSettings.logoUrl || '',
               logoDriveUrl: db.settings.logoDriveUrl || currentSettings.logoDriveUrl || '',
               heroPhotoUrl: db.settings.heroPhotoUrl || currentSettings.heroPhotoUrl || '',
@@ -1742,7 +1766,7 @@ export const gasService = {
               updatedAt: formatDateTimeWib()
             };
 
-            if (needAutoPushHero || needAutoPushLogo || needAutoPushKepsek) {
+            if (needAutoPushHero || needAutoPushLogo || needAutoPushKepsek || needAutoMigrateDriveFolder) {
               await this.saveAppSettings(mergedSettings, gasUrl);
             } else {
               localStorage.setItem(APP_SETTINGS_KEY, JSON.stringify(mergedSettings));
@@ -2479,7 +2503,7 @@ export const gasService = {
     };
   },
 
-  // Tim 1: Simpan Lembar Observasi Wawancara Ortu & Generate PDF (Final Pengesahan)
+  // Tim 1: Simpan Lembar Observasi Wawancara Ortu ke Spreadsheet (Tanpa auto-PDF Drive untuk hemat ruang; unduh PDF tetap tersedia manual)
   async processWawancaraOrtu(formObject: {
     idSiswa: string;
     namaSiswa: string;
@@ -2492,19 +2516,13 @@ export const gasService = {
     catatanKhusus?: string;
     ttdOrtuBase64?: string;
     ttdPewawancaraBase64?: string;
-    pdfBase64?: string;
-    imgBase64?: string;
   }): Promise<{ success: boolean; pdfUrl: string; fromClientPdf?: boolean; message: string; data: HasilObservasiOrtuData }> {
     const cleanId = String(formObject.idSiswa || '').trim();
     const existing = this.getHasilWawancaraOrtu(cleanId);
     const dateStr = existing?.tanggalWawancara || formatDateOnlyWib(new Date()).replace(/\//g, '-');
-    const appSettings = this.getAppSettings();
 
-    // Deteksi apakah URL adalah link file langsung di Google Drive (/file/d/.../view)
-    const isDirectFileUrl = (url?: string) =>
-      Boolean(url && url.includes('drive.google.com') && !url.includes('/folders/') && !url.includes('/spreadsheets/'));
-    let pdfUrl = isDirectFileUrl(existing?.pdfUrl) ? existing!.pdfUrl! : '';
-    let fromClientPdf = false;
+    const pdfUrl = '';
+    const fromClientPdf = false;
 
     // ATURAN 1: Pertahankan nama pewawancara awal secara permanen dan kunci jawaban wawancara selain Catatan Khusus
     const existingPewawancara = (existing?.namaPewawancara && existing.namaPewawancara.trim() !== '-')
@@ -2557,15 +2575,11 @@ export const gasService = {
       updatedAt: nowWib
     };
 
-    // Kirim ke GAS terlebih dahulu jika online agar mengunggah file PDF persis pratinjau ke Folder Google Drive dan mengunci status = 'selesai'
+    // Kirim data wawancara ke GAS Spreadsheet dan kunci status = 'selesai' tanpa membuat file PDF di Google Drive
     const gasUrl = this.getGasUrl();
     if (gasUrl && navigator.onLine) {
-      const cleanNama = (savedData.namaSiswa || 'Siswa').replace(/[^a-zA-Z0-9_-]/g, '_');
-      const filePrefix = `Hasil_Wawancara_OTM_${cleanId}_${cleanNama}`;
-
-      const gasRes = await postToGas(gasUrl, {
+      await postToGas(gasUrl, {
         action: 'processForm',
-        driveFolderUrl: appSettings.driveFolderUrl,
         idSiswa: cleanId,
         noPendaftaran: cleanId,
         namaSiswa: savedData.namaSiswa,
@@ -2581,46 +2595,10 @@ export const gasService = {
         createdAt: savedData.createdAt,
         updatedAt: savedData.updatedAt,
         jsonAnswers: JSON.stringify(lockedAnswers),
-        pdfUrl: pdfUrl,
-        pdfBase64: formObject.pdfBase64 || ''
+        pdfUrl: ''
       });
 
-      if (gasRes && isDirectFileUrl(gasRes.pdfUrl)) {
-        pdfUrl = gasRes.pdfUrl;
-        savedData.pdfUrl = pdfUrl;
-        fromClientPdf = Boolean(gasRes.fromClientPdf);
-      } else if (gasRes && gasRes.fileId) {
-        pdfUrl = `https://drive.google.com/file/d/${gasRes.fileId}/view`;
-        savedData.pdfUrl = pdfUrl;
-        fromClientPdf = Boolean(gasRes.fromClientPdf);
-      }
-
-      // Jika processForm belum mengembalikan link file langsung dari PDF pratinjau, unggah via uploadAssetToDrive
-      if ((!isDirectFileUrl(pdfUrl) || !fromClientPdf) && (formObject.pdfBase64 || formObject.imgBase64)) {
-        let uploadRes = formObject.pdfBase64
-          ? await postToGas(gasUrl, {
-              action: 'uploadAssetToDrive',
-              base64Data: formObject.pdfBase64,
-              filePrefix,
-              driveFolderUrl: appSettings.driveFolderUrl
-            })
-          : null;
-        if ((!uploadRes || !uploadRes.driveViewUrl) && formObject.imgBase64) {
-          uploadRes = await postToGas(gasUrl, {
-            action: 'uploadAssetToDrive',
-            base64Data: formObject.imgBase64,
-            filePrefix,
-            driveFolderUrl: appSettings.driveFolderUrl
-          });
-        }
-        if (uploadRes && isDirectFileUrl(uploadRes.driveViewUrl)) {
-          pdfUrl = uploadRes.driveViewUrl;
-          savedData.pdfUrl = pdfUrl;
-          fromClientPdf = true;
-        }
-      }
-
-      // Sinkronkan baris di Sheet Hasil_Wawancara via syncAllToSheet (mempertahankan status = 'selesai' dan menulis link file PDF di Kolom G & J)
+      // Sinkronkan baris di Sheet Hasil_Wawancara via syncAllToSheet
       await postToGas(gasUrl, {
         action: 'syncAllToSheet',
         hasilOrtuMap: {
@@ -2644,24 +2622,19 @@ export const gasService = {
       success: true,
       pdfUrl: pdfUrl,
       fromClientPdf,
-      message: 'Sukses! Data observasi orang tua telah disahkan, dikunci, dan disimpan ke Spreadsheet & Google Drive.',
+      message: 'Sukses! Data observasi orang tua telah disahkan, dikunci, dan disimpan ke Google Spreadsheet.',
       data: savedData
     };
   },
 
-  // Tim 2: Simpan Observasi Siswa (Tahsin, Tahfidz, Adab, Akademik + 4 Mapel, Psikotes + Upload PDF Resmi ke Drive)
+  // Tim 2: Simpan Observasi Siswa (Tahsin, Tahfidz, Adab, Akademik + 4 Mapel, Psikotes ke Spreadsheet tanpa auto-PDF Drive)
   async saveObservasiSiswa(
-    data: ObservasiSiswaData,
-    options?: { pdfBase64?: string; imgBase64?: string }
+    data: ObservasiSiswaData
   ): Promise<{ success: boolean; data: ObservasiSiswaData; pdfUrl: string; fromClientPdf?: boolean; message: string }> {
     const raw = localStorage.getItem(LOCAL_OBS_SISWA_KEY);
     const list: ObservasiSiswaData[] = raw ? JSON.parse(raw) : [];
     const idx = list.findIndex(o => o.noPendaftaran === data.noPendaftaran);
     const existing = idx >= 0 ? list[idx] : null;
-    const appSettings = this.getAppSettings();
-
-    const isDirectFileUrl = (url?: string) =>
-      Boolean(url && url.includes('drive.google.com') && !url.includes('/folders/') && !url.includes('/spreadsheets/'));
 
     // Amankan dan lengkapi NISN & Asal Sekolah agar tidak pernah hilang
     const stSiswa = this.getSiswaByNo(data.noPendaftaran);
@@ -2760,13 +2733,8 @@ export const gasService = {
           }
         : undefined;
 
-    // Jangan pernah mengisi kolom Link PDF dengan URL Spreadsheet — hanya gunakan link file PDF Google Drive resmi
-    let pdfUrl = isDirectFileUrl(data.pdfUrl)
-      ? data.pdfUrl!
-      : isDirectFileUrl(existing?.pdfUrl)
-      ? existing!.pdfUrl!
-      : '';
-    let fromClientPdf = false;
+    const pdfUrl = '';
+    const fromClientPdf = false;
 
     const finalized: ObservasiSiswaData = {
       ...data,
@@ -2787,48 +2755,11 @@ export const gasService = {
 
     const gasUrl = this.getGasUrl();
     if (gasUrl && navigator.onLine) {
-      const cleanId = String(finalized.noPendaftaran || 'PD').replace(/[^a-zA-Z0-9_-]/g, '_');
-      const cleanNama = String(finalized.namaSiswa || 'Murid').replace(/[^a-zA-Z0-9_-]/g, '_');
-      const filePrefix = `Lembar_Observasi_Siswa_${cleanId}_${cleanNama}`;
-
-      // 1. Unggah file PDF Lembar Observasi Resmi ke Folder Google Drive terlebih dahulu agar langsung mendapatkan link /file/d/.../view
-      if (options?.pdfBase64 || options?.imgBase64) {
-        let uploadRes = options.pdfBase64
-          ? await postToGas(gasUrl, {
-              action: 'uploadAssetToDrive',
-              base64Data: options.pdfBase64,
-              filePrefix,
-              driveFolderUrl: appSettings.driveFolderUrl
-            })
-          : null;
-
-        if ((!uploadRes || !isDirectFileUrl(uploadRes.driveViewUrl)) && options.imgBase64) {
-          uploadRes = await postToGas(gasUrl, {
-            action: 'uploadAssetToDrive',
-            base64Data: options.imgBase64,
-            filePrefix,
-            driveFolderUrl: appSettings.driveFolderUrl
-          });
-        }
-
-        if (uploadRes && isDirectFileUrl(uploadRes.driveViewUrl)) {
-          pdfUrl = uploadRes.driveViewUrl;
-          finalized.pdfUrl = pdfUrl;
-          fromClientPdf = true;
-        } else if (uploadRes && uploadRes.fileId) {
-          pdfUrl = `https://drive.google.com/file/d/${uploadRes.fileId}/view`;
-          finalized.pdfUrl = pdfUrl;
-          fromClientPdf = true;
-        }
-      }
-
-      // 2. Simpan seluruh data observasi (termasuk rincian 4 mapel Akademik & Link PDF Drive) ke Sheet Observasi_Siswa & Kelulusan
-      const gasRes = await postToGas(gasUrl, {
+      // Simpan seluruh data observasi (termasuk rincian 4 mapel Akademik) ke Sheet Observasi_Siswa & Kelulusan tanpa membuat PDF di Google Drive
+      await postToGas(gasUrl, {
         action: 'saveObservasiSiswa',
         ...finalized,
-        driveFolderUrl: appSettings.driveFolderUrl,
-        pdfUrl,
-        pdfBase64: isDirectFileUrl(pdfUrl) ? '' : (options?.pdfBase64 || ''),
+        pdfUrl: '',
         nisn: resolvedNisn,
         asalSekolah: resolvedAsalSekolah,
         nilaiMatematika: resolvedMtk ?? '',
@@ -2841,16 +2772,6 @@ export const gasService = {
         tanggalBatasPengunduranDiri: finalized.tanggalBatasPengunduranDiri,
         kategoriPembiayaan: resolvedKategori
       });
-
-      if (gasRes && isDirectFileUrl(gasRes.pdfUrl)) {
-        pdfUrl = gasRes.pdfUrl;
-        finalized.pdfUrl = pdfUrl;
-        fromClientPdf = fromClientPdf || Boolean(gasRes.fromClientPdf);
-      } else if (gasRes && gasRes.fileId) {
-        pdfUrl = `https://drive.google.com/file/d/${gasRes.fileId}/view`;
-        finalized.pdfUrl = pdfUrl;
-        fromClientPdf = fromClientPdf || Boolean(gasRes.fromClientPdf);
-      }
 
       this.setLastSyncTime();
     }
@@ -2873,9 +2794,7 @@ export const gasService = {
       data: finalized,
       pdfUrl,
       fromClientPdf,
-      message: isDirectFileUrl(pdfUrl)
-        ? 'Lembar observasi siswa, rincian 4 mapel akademik, dan file PDF resmi berhasil disimpan ke Database & Google Drive!'
-        : 'Lembar observasi siswa & rincian 4 mapel akademik berhasil disimpan oleh Tim Penguji Siswa!'
+      message: 'Lembar observasi siswa & rincian 4 mapel akademik berhasil disimpan ke Google Spreadsheet!'
     };
   },
 
@@ -3080,17 +2999,64 @@ export const gasService = {
     return this.saveWawancaraSiswa(payload);
   },
 
+  // Atur Jadwal Buka & Tutup Soal TPA Khusus untuk 1 Murid & Sinkronkan ke Database Sheet Wawancara_Siswa
+  async setJadwalTpaSiswa(params: {
+    noPendaftaran: string;
+    namaLengkap: string;
+    aktif: boolean;
+    waktuBuka: string;
+    waktuTutup: string;
+    diaturOleh?: string;
+  }): Promise<{ success: boolean; data: WawancaraSiswaData; syncedCloud?: boolean }> {
+    const existing = this.getWawancaraSiswa(params.noPendaftaran);
+    const normalizeScheduleIso = (val: string): string => {
+      const trimmed = (val || '').trim();
+      if (!trimmed) return '';
+      const d = new Date(trimmed);
+      return isNaN(d.getTime()) ? trimmed : d.toISOString();
+    };
+
+    const payload: WawancaraSiswaData = {
+      ...(existing || {
+        id: `WS-${params.noPendaftaran}`,
+        siswaId: params.noPendaftaran,
+        noPendaftaran: params.noPendaftaran,
+        namaLengkap: params.namaLengkap,
+        kebiasaanSholat: 'Tepat Waktu Mandiri',
+        kemampuanMembacaQuran: 'Cukup Lancar',
+        jumlahJuzHafalan: 'Belum Ada',
+        suratFavorit: '',
+        motivasiMasukSMPIT: '',
+        minatBakat: [],
+        citaCita: '',
+        kegiatanWaktuLuang: '',
+        updatedAt: formatDateTimeWib(),
+      }),
+      noPendaftaran: params.noPendaftaran,
+      namaLengkap: params.namaLengkap || existing?.namaLengkap || '',
+      jadwalTpaAktif: Boolean(params.aktif),
+      jadwalTpaWaktuBuka: params.aktif ? normalizeScheduleIso(params.waktuBuka) : normalizeScheduleIso(params.waktuBuka),
+      jadwalTpaWaktuTutup: params.aktif ? normalizeScheduleIso(params.waktuTutup) : normalizeScheduleIso(params.waktuTutup),
+      jadwalTpaUpdatedBy: params.diaturOleh || 'Penguji Observasi Murid',
+      jadwalTpaUpdatedAt: formatDateTimeWib(),
+      updatedAt: formatDateTimeWib(),
+    };
+    return this.saveWawancaraSiswa(payload);
+  },
+
   // Simpan Asesmen Mandiri & Tes Potensi Siswa
-  async saveWawancaraSiswa(data: WawancaraSiswaData): Promise<{ success: boolean; data: WawancaraSiswaData }> {
+  async saveWawancaraSiswa(data: WawancaraSiswaData): Promise<{ success: boolean; data: WawancaraSiswaData; syncedCloud?: boolean }> {
     const raw = localStorage.getItem(LOCAL_WS_KEY);
     const all: WawancaraSiswaData[] = raw ? JSON.parse(raw) : [];
     const idx = all.findIndex(
       w => (w.noPendaftaran || '').trim().toUpperCase() === (data.noPendaftaran || '').trim().toUpperCase()
     );
-    const prev = idx >= 0 ? all[idx] : {};
+    const prev = idx >= 0 ? all[idx] : ({} as Partial<WawancaraSiswaData>);
+    const definedDataEntries = Object.entries(data).filter(([, val]) => val !== undefined);
+    const cleanData = Object.fromEntries(definedDataEntries) as Partial<WawancaraSiswaData>;
     const updated: WawancaraSiswaData = {
-      ...prev,
-      ...data,
+      ...(prev as WawancaraSiswaData),
+      ...cleanData,
       updatedAt: formatDateTimeWib()
     };
 
@@ -3165,17 +3131,21 @@ export const gasService = {
       }
     }
 
+    let syncedCloud = false;
     const gasUrl = this.getGasUrl();
     if (gasUrl && navigator.onLine) {
-      await postToGas(gasUrl, { action: 'saveWawancaraSiswa', data: updated });
-      this.setLastSyncTime();
+      const res = await postToGas(gasUrl, { action: 'saveWawancaraSiswa', data: updated });
+      syncedCloud = Boolean(res?.ok);
+      if (syncedCloud) {
+        this.setLastSyncTime();
+      }
     }
 
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('spmb_db_updated'));
     }
 
-    return { success: true, data: updated };
+    return { success: true, data: updated, syncedCloud };
   },
 
   // Simpan Form Isian 34 Pertanyaan Orang Tua (PDF Form)
@@ -4097,13 +4067,27 @@ export const gasService = {
     }
 
     const gasUrl = this.getGasUrl();
+    const appSettings = this.getAppSettings();
     if (gasUrl && navigator.onLine) {
       const res = await postToGas(gasUrl, {
         action: 'saveDataInduk',
-        dataIndukList: list
+        dataIndukList: list,
+        driveFolderUrl: appSettings.driveFolderUrl,
+        menuFolder: 'Data Induk'
       });
       this.setLastSyncTime();
       if (res && res.success) {
+        if (res.pdfLinksMap && typeof res.pdfLinksMap === 'object') {
+          const merged = list.map((item) => {
+            const key = String(item.noPendaftaran || '').trim().toUpperCase();
+            const link = res.pdfLinksMap[key];
+            return link ? { ...item, linkPdfBukuInduk: link } : item;
+          });
+          localStorage.setItem(LOCAL_DATA_INDUK_KEY, JSON.stringify(merged));
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new Event('spmb_db_updated'));
+          }
+        }
         return {
           success: true,
           message: res.message || 'Data Induk Sekolah berhasil disimpan dan tersinkronisasi ke Google Spreadsheet!'
@@ -4117,7 +4101,113 @@ export const gasService = {
     };
   },
 
-  async updateStudentNis(noPendaftaran: string, nis: string): Promise<{ success: boolean; message: string }> {
+  getBukuIndukF4SyncSignature(item: DataIndukSiswa): string {
+    const cleanNo = String(item.noPendaftaran || '').trim().toUpperCase();
+    const cleanNis = String(item.nis || '').trim();
+    const hasilOrtu = this.getHasilWawancaraOrtu(item.noPendaftaran, item.namaLengkap);
+    const obsSiswa = this.getObservasiSiswa(item.noPendaftaran, item.namaLengkap);
+    const ortuLen = Array.isArray(hasilOrtu?.jsonAnswers) ? hasilOrtu!.jsonAnswers.length : 0;
+    const obsScore = obsSiswa ? `${obsSiswa.totalSkor || 0}_${obsSiswa.nilaiPsikotes || 0}` : '0';
+    return `F4V3_HD_${cleanNo}_${cleanNis}_${ortuLen}_${obsScore}`;
+  },
+
+  isBukuIndukF4PdfSynced(item: DataIndukSiswa): boolean {
+    if (!item.linkPdfBukuInduk || !item.linkPdfBukuInduk.includes('drive.google.com')) {
+      return false;
+    }
+    try {
+      const raw = localStorage.getItem('spmb_buku_induk_f4_drive_synced_v2');
+      const map: Record<string, string> = raw ? JSON.parse(raw) : {};
+      const cleanNo = String(item.noPendaftaran || '').trim().toUpperCase();
+      return map[cleanNo] === this.getBukuIndukF4SyncSignature(item);
+    } catch {
+      return false;
+    }
+  },
+
+  markBukuIndukF4PdfSynced(item: DataIndukSiswa): void {
+    try {
+      const raw = localStorage.getItem('spmb_buku_induk_f4_drive_synced_v2');
+      const map: Record<string, string> = raw ? JSON.parse(raw) : {};
+      const cleanNo = String(item.noPendaftaran || '').trim().toUpperCase();
+      if (cleanNo) {
+        map[cleanNo] = this.getBukuIndukF4SyncSignature(item);
+        localStorage.setItem('spmb_buku_induk_f4_drive_synced_v2', JSON.stringify(map));
+      }
+    } catch {
+      // Abaikan quota warning
+    }
+  },
+
+  async saveBukuIndukPdfToDrive(
+    item: DataIndukSiswa,
+    pdfBase64?: string
+  ): Promise<{ success: boolean; pdfUrl: string; folderPath?: string; message: string }> {
+    const gasUrl = this.getGasUrl();
+    const appSettings = this.getAppSettings();
+    if (!gasUrl || !navigator.onLine) {
+      return {
+        success: false,
+        pdfUrl: item.linkPdfBukuInduk || '',
+        message: 'Koneksi cloud GAS sedang offline. Pastikan internet aktif untuk menyimpan PDF ke Google Drive.'
+      };
+    }
+
+    let finalPdfBase64 = pdfBase64 || '';
+    if (!finalPdfBase64 && typeof window !== 'undefined' && typeof document !== 'undefined') {
+      try {
+        const { generateBukuIndukPdfBase64 } = await import('../pages/dashboard/BukuIndukPrintView');
+        const generated = await generateBukuIndukPdfBase64(item);
+        finalPdfBase64 = generated.pdfBase64 || '';
+      } catch (genErr) {
+        console.warn('Gagal merender PDF Buku Induk F4 di client:', genErr);
+      }
+    }
+
+    const res = await postToGas(gasUrl, {
+      action: 'saveBukuIndukPdf',
+      item,
+      driveFolderUrl: appSettings.driveFolderUrl,
+      menuFolder: 'Data Induk',
+      pdfBase64: finalPdfBase64
+    });
+
+    if (res && res.success && res.pdfUrl) {
+      const cleanTarget = String(item.noPendaftaran || '').trim().toUpperCase();
+      const list = this.getDataIndukList();
+      const updated = list.map((d) =>
+        String(d.noPendaftaran || '').trim().toUpperCase() === cleanTarget
+          ? { ...d, linkPdfBukuInduk: res.pdfUrl, updatedAt: formatDateTimeWib() }
+          : d
+      );
+      localStorage.setItem(LOCAL_DATA_INDUK_KEY, JSON.stringify(updated));
+      if (finalPdfBase64) {
+        this.markBukuIndukF4PdfSynced({ ...item, linkPdfBukuInduk: res.pdfUrl });
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('spmb_db_updated'));
+      }
+      this.setLastSyncTime();
+      return {
+        success: true,
+        pdfUrl: res.pdfUrl,
+        folderPath: res.folderPath || `${getAcademicYearFolderCode()}/Data Induk`,
+        message:
+          res.message ||
+          `PDF Buku Induk (Kertas F4 Lengkap + Lampiran 1 & 2) berhasil disimpan ke Folder Drive (${res.folderPath || `${getAcademicYearFolderCode()}/Data Induk`}) dan link tercatat di Sheet Data Induk Sekolah!`
+      };
+    }
+
+    return {
+      success: false,
+      pdfUrl: item.linkPdfBukuInduk || '',
+      message:
+        res?.message ||
+        'Gagal menyimpan PDF Buku Induk ke Drive. Pastikan kode Google Apps Script terbaru sudah di-Deploy Ulang.'
+    };
+  },
+
+  async updateStudentNis(noPendaftaran: string, nis: string): Promise<{ success: boolean; pdfUrl?: string; message: string }> {
     const cleanTarget = String(noPendaftaran || '').trim().toUpperCase();
     const list = this.getDataIndukList();
     const idx = list.findIndex(d => String(d.noPendaftaran || '').trim().toUpperCase() === cleanTarget);
@@ -4137,24 +4227,35 @@ export const gasService = {
     }
 
     const gasUrl = this.getGasUrl();
+    const appSettings = this.getAppSettings();
+    let updatedPdfUrl = list[idx].linkPdfBukuInduk || '';
     if (gasUrl && navigator.onLine) {
       await postToGas(gasUrl, {
         action: 'updateNis',
         noPendaftaran: list[idx].noPendaftaran,
-        nis: nis.trim()
+        nis: nis.trim(),
+        driveFolderUrl: appSettings.driveFolderUrl
       });
+      // Render ulang & unggah PDF Buku Induk F4 (Buku Induk + Lampiran 1 + Lampiran 2) dengan NIS terbaru
+      const pdfRes = await this.saveBukuIndukPdfToDrive(list[idx]);
+      if (pdfRes && pdfRes.success && pdfRes.pdfUrl) {
+        updatedPdfUrl = pdfRes.pdfUrl;
+      }
       this.setLastSyncTime();
     }
 
     return {
       success: true,
-      message: `Nomor Induk Siswa (NIS: ${nis.trim()}) untuk ${list[idx].namaLengkap} berhasil disimpan!`
+      pdfUrl: updatedPdfUrl,
+      message: `Nomor Induk Siswa (NIS: ${nis.trim()}) untuk ${list[idx].namaLengkap} berhasil disimpan & PDF Buku Induk F4 di Google Drive diperbarui!`
     };
   },
 
   async copyLulusToDataInduk(noPendaftaranList: string[]): Promise<{
     count: number;
     added: DataIndukSiswa[];
+    pdfGeneratedCount?: number;
+    folderPath?: string;
     message: string;
   }> {
     const currentInduk = this.getDataIndukList();
@@ -4175,7 +4276,8 @@ export const gasService = {
           currentInduk[existingIdx] = {
             ...converted,
             nis: currentInduk[existingIdx].nis || converted.nis,
-            noUrut: currentInduk[existingIdx].noUrut || nextUrut
+            noUrut: currentInduk[existingIdx].noUrut || nextUrut,
+            linkPdfBukuInduk: currentInduk[existingIdx].linkPdfBukuInduk || ''
           };
           added.push(currentInduk[existingIdx]);
         } else {
@@ -4191,18 +4293,39 @@ export const gasService = {
     }
 
     const gasUrl = this.getGasUrl();
+    const appSettings = this.getAppSettings();
+    let pdfGeneratedCount = 0;
+    let folderPath = `${getAcademicYearFolderCode()}/Data Induk`;
+
     if (gasUrl && navigator.onLine) {
+      // 1. Simpan baris data ke Sheet Data Induk Sekolah terlebih dahulu
       await postToGas(gasUrl, {
         action: 'saveDataInduk',
-        dataIndukList: currentInduk
+        dataIndukList: currentInduk,
+        driveFolderUrl: appSettings.driveFolderUrl,
+        menuFolder: 'Data Induk'
       });
+
+      // 2. Render & unggah PDF Buku Induk F4 (persis seperti Preview: Buku Induk + Lampiran 1 + Lampiran 2) untuk setiap murid yang baru dipindahkan
+      for (const addedItem of added) {
+        const pdfRes = await this.saveBukuIndukPdfToDrive(addedItem);
+        if (pdfRes && pdfRes.success && pdfRes.pdfUrl) {
+          pdfGeneratedCount++;
+          if (pdfRes.folderPath) folderPath = pdfRes.folderPath;
+        }
+      }
       this.setLastSyncTime();
     }
 
     return {
       count: added.length,
       added,
-      message: `Alhamdulillah! ${added.length} data siswa lulus berhasil disalin ke Data Induk Sekolah (kolom lengkap tanpa JSON).`
+      pdfGeneratedCount,
+      folderPath,
+      message:
+        pdfGeneratedCount > 0
+          ? `Alhamdulillah! ${added.length} data murid lulus berhasil dipindahkan ke Buku Induk Sekolah, ${pdfGeneratedCount} file PDF Buku Induk (Kertas F4 + Lampiran 1 & 2) otomatis tersimpan ke Google Drive (${folderPath}), dan link PDF tercatat di Sheet Data Induk Sekolah.`
+          : `Alhamdulillah! ${added.length} data siswa lulus berhasil disalin ke Data Induk Sekolah (kolom lengkap tanpa JSON).`
     };
   },
 
@@ -4261,7 +4384,7 @@ export const gasService = {
     };
   },
 
-  async autoGenerateNis(prefix = '2728', startNumber = 1): Promise<{
+  async autoGenerateNis(prefix = getAcademicYearFolderCode(), startNumber = 1): Promise<{
     success: boolean;
     updatedCount: number;
     message: string;
@@ -4337,18 +4460,25 @@ export const gasService = {
     }
 
     const gasUrl = this.getGasUrl();
+    const appSettings = this.getAppSettings();
     if (gasUrl && navigator.onLine) {
       await postToGas(gasUrl, {
         action: 'saveDataInduk',
-        dataIndukList: updatedDatabaseList
+        dataIndukList: updatedDatabaseList,
+        driveFolderUrl: appSettings.driveFolderUrl,
+        menuFolder: 'Data Induk'
       });
+      // Render & perbarui PDF Buku Induk F4 di Google Drive untuk seluruh murid yang NIS-nya diperbarui
+      for (const item of updatedDatabaseList) {
+        await this.saveBukuIndukPdfToDrive(item);
+      }
       this.setLastSyncTime();
     }
 
     return {
       success: true,
       updatedCount: updatedDatabaseList.length,
-      message: `Alhamdulillah! Berhasil men-generate Nomor Induk Siswa (NIS) untuk ${updatedDatabaseList.length} murid. Posisi data database tetap dipertahankan dan nomor NIS terurut kelompok Jenis Kelamin & Abjad Nama Murid.`
+      message: `Alhamdulillah! Berhasil men-generate Nomor Induk Siswa (NIS) untuk ${updatedDatabaseList.length} murid & memperbarui PDF Buku Induk F4 di Google Drive.`
     };
   },
 
@@ -4358,16 +4488,31 @@ export const gasService = {
       return { success: false, message: 'URL Web App GAS belum dikonfigurasi.' };
     }
     const list = this.getDataIndukList();
+    const appSettings = this.getAppSettings();
     const res = await postToGas(gasUrl, {
       action: 'saveDataInduk',
       dataIndukList: list,
-      replaceAll: true
+      replaceAll: true,
+      driveFolderUrl: appSettings.driveFolderUrl,
+      menuFolder: 'Data Induk'
     });
     if (res && res.success) {
+      let pdfCount = 0;
+      let folderPath = `${getAcademicYearFolderCode()}/Data Induk`;
+      for (const item of list) {
+        const pdfRes = await this.saveBukuIndukPdfToDrive(item);
+        if (pdfRes && pdfRes.success) {
+          pdfCount++;
+          if (pdfRes.folderPath) folderPath = pdfRes.folderPath;
+        }
+      }
       this.setLastSyncTime();
       return {
         success: true,
-        message: res.message || `Berhasil menyinkronkan ${list.length} data ke Sheet 'Data Induk Sekolah'!`
+        message:
+          pdfCount > 0
+            ? `Berhasil menyinkronkan ${list.length} data ke Sheet 'Data Induk Sekolah' & memperbarui ${pdfCount} PDF Buku Induk (Kertas F4 + Lampiran 1 & 2) di Folder Drive (${folderPath})!`
+            : res.message || `Berhasil menyinkronkan ${list.length} data ke Sheet 'Data Induk Sekolah'!`
       };
     }
     return {

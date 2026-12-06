@@ -1,8 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, RefreshCw, AlertCircle, Brain, ShieldAlert, BookOpenCheck, CheckCircle2 } from 'lucide-react';
 import {
   generateCatatanRekomendasiAi,
   GenerateCatatanRekomendasiInput,
+  getCachedStructuredRekomendasi,
+  parseStructuredFromCatatanText,
+  saveCachedStructuredRekomendasi,
   StructuredAiRekomendasi,
 } from '../services/aiRekomendasiService';
 
@@ -21,7 +24,9 @@ export const CatatanRekomendasiAiBox: React.FC<Props> = ({
 }) => {
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [structured, setStructured] = useState<StructuredAiRekomendasi | null>(null);
+  const [structured, setStructured] = useState<StructuredAiRekomendasi | null>(() =>
+    getCachedStructuredRekomendasi(studentId)
+  );
   const [lastSignature, setLastSignature] = useState<string>('');
   const autoTriggeredStudentsRef = useRef<Set<string>>(new Set());
   const abortRef = useRef<AbortController | null>(null);
@@ -57,9 +62,9 @@ export const CatatanRekomendasiAiBox: React.FC<Props> = ({
     assessmentInput.tesPotensiSummary?.nilaiPsikotes ?? null,
   ]);
 
-  // Reset structured summary strip saat pindah murid
+  // Muat kembali ringkasan kartu dari cache/teks saat berpindah murid atau selesai menyimpan
   useEffect(() => {
-    setStructured(null);
+    setStructured(getCachedStructuredRekomendasi(studentId));
     setErrorMsg('');
     setLastSignature('');
     if (abortRef.current) {
@@ -84,6 +89,7 @@ export const CatatanRekomendasiAiBox: React.FC<Props> = ({
       if (controller.signal.aborted) return;
       onChange(result.catatanRekomendasi);
       setStructured(result.structured);
+      saveCachedStructuredRekomendasi(studentId, result.structured);
       setLastSignature(currentSignature);
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
@@ -117,12 +123,17 @@ export const CatatanRekomendasiAiBox: React.FC<Props> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [studentId, filledScoresCount, value]);
 
+  const displayStructured = useMemo(
+    () => (value.trim() ? parseStructuredFromCatatanText(value, structured) : null),
+    [value, structured]
+  );
+
   const isDataChangedSinceGeneration =
     Boolean(lastSignature) && lastSignature !== currentSignature;
 
   const isInklusiIndicated =
-    structured &&
-    structured.statusInklusi.toLowerCase().includes('indikasi inklusi');
+    displayStructured &&
+    displayStructured.statusInklusi.toLowerCase().includes('indikasi inklusi');
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 space-y-3">
@@ -156,47 +167,51 @@ export const CatatanRekomendasiAiBox: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* Ringkasan Cepat Profil AI (Muncul setelah AI menyusun rekomendasi) */}
-      {structured && (
+      {/* Ringkasan Cepat Profil AI (Tetap tampil baik saat baru dibuat maupun setelah disimpan/dimuat ulang) */}
+      {displayStructured && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-1">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+          <div className="rounded-xl bg-indigo-50/75 border border-indigo-200/90 p-3 space-y-1 transition-colors">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-800/85">
               <Brain className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
               <span>Estimasi Pencapaian IQ</span>
             </div>
             <div className="text-sm font-bold text-slate-900 tabular-nums">
-              {structured.estimasiIqRentang}
+              {displayStructured.estimasiIqRentang}
             </div>
-            <div className="text-[11px] text-slate-600">{structured.estimasiIqKategori}</div>
+            <div className="text-[11px] text-slate-600">{displayStructured.estimasiIqKategori}</div>
           </div>
 
           <div
-            className={`rounded-xl border p-3 space-y-1 ${
+            className={`rounded-xl border p-3 space-y-1 transition-colors ${
               isInklusiIndicated
-                ? 'bg-amber-50/70 border-amber-200'
-                : 'bg-white border-slate-200'
+                ? 'bg-amber-50/75 border-amber-200/90'
+                : 'bg-sky-50/75 border-sky-200/90'
             }`}
           >
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+            <div
+              className={`flex items-center gap-1.5 text-[11px] font-semibold ${
+                isInklusiIndicated ? 'text-amber-800/85' : 'text-sky-800/85'
+              }`}
+            >
               {isInklusiIndicated ? (
                 <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
               ) : (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <CheckCircle2 className="w-3.5 h-3.5 text-sky-600 shrink-0" />
               )}
               <span>Skrining Inklusi</span>
             </div>
-            <div className="text-sm font-bold text-slate-900">{structured.statusInklusi}</div>
-            <div className="text-[11px] text-slate-600">{structured.levelInklusi}</div>
+            <div className="text-sm font-bold text-slate-900">{displayStructured.statusInklusi}</div>
+            <div className="text-[11px] text-slate-600">{displayStructured.levelInklusi}</div>
           </div>
 
-          <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-1">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+          <div className="rounded-xl bg-emerald-50/75 border border-emerald-200/90 p-3 space-y-1 transition-colors">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800/85">
               <BookOpenCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
               <span>Gaya &amp; Cara Belajar</span>
             </div>
-            <div className="text-sm font-bold text-slate-900">{structured.gayaBelajarUtama}</div>
+            <div className="text-sm font-bold text-slate-900">{displayStructured.gayaBelajarUtama}</div>
             <div className="text-[11px] text-slate-600 line-clamp-1">
-              {structured.rekomendasiPenempatan}
+              {displayStructured.rekomendasiPenempatan}
             </div>
           </div>
         </div>

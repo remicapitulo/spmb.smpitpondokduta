@@ -1,9 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { DataIndukSiswa, DataSiswa, HasilObservasiOrtuData, ObservasiSiswaData, getAcademicYear } from '../../types';
+import { createRoot } from 'react-dom/client';
+import { DataIndukSiswa, DataSiswa, HasilObservasiOrtuData, ObservasiSiswaData, getAcademicYear, getAcademicYearFolderCode } from '../../types';
 import { gasService } from '../../services/gasService';
 import QRCode from 'qrcode';
-import { Download, X, CheckCircle2, User, Loader2, FileText, ClipboardCheck, Users, Layers } from 'lucide-react';
-import { downloadElementAsPdf } from '../../utils/downloadPdfDocument';
+import { Download, X, CheckCircle2, User, Loader2, FileText, ClipboardCheck, Users, Layers, ExternalLink, UploadCloud } from 'lucide-react';
+import { downloadElementAsPdf, generateElementPdfBase64 } from '../../utils/downloadPdfDocument';
 import { LOGO_PONDOK_DUTA_BASE64 } from '../../assets/logoBase64';
 import { ObservasiSiswaOfficialDocument } from './HasilObservasiSiswaPrintView';
 import { extractTesPotensiSummary } from '../../utils/tesPotensiSummary';
@@ -13,192 +14,65 @@ interface Props {
   onClose: () => void;
 }
 
-type PreviewSectionTab = 'all' | 'induk' | 'wawancara_ortu' | 'observasi_murid';
+export type PreviewSectionTab = 'all' | 'induk' | 'wawancara_ortu' | 'observasi_murid';
 
-export const BukuIndukPrintView: React.FC<Props> = ({ data, onClose }) => {
-  const [logoBase64, setLogoBase64] = useState<string>(LOGO_PONDOK_DUTA_BASE64);
-  const [kepsekNama, setKepsekNama] = useState<string>(() => gasService.getAppSettings().kepalaSekolahNama || 'ABU HARIPIN, M.Pd');
-  const [kepsekNik, setKepsekNik] = useState<string>(() => (gasService.getAppSettings().kepalaSekolahNik || '03.13.01.13').replace(/^NIK[\.\:\s]*/i, '').trim());
-  const [activeTab, setActiveTab] = useState<PreviewSectionTab>('all');
+interface BukuIndukOfficialDocumentProps {
+  data: DataIndukSiswa;
+  activeTab?: PreviewSectionTab;
+  siswaDetail: DataSiswa | null;
+  hasilWawancaraOrtu: HasilObservasiOrtuData | null;
+  observasiSiswa: ObservasiSiswaData | null;
+  qrCodeUrl: string;
+  logoBase64: string;
+  kepsekNama: string;
+  kepsekNik: string;
+  tahunPelajaran: string;
+  docRef?: React.RefObject<HTMLDivElement | null>;
+}
 
-  const [siswaDetail, setSiswaDetail] = useState<DataSiswa | null>(() =>
-    gasService.getSiswaByNo(data.noPendaftaran)
-  );
-  const [hasilWawancaraOrtu, setHasilWawancaraOrtu] = useState<HasilObservasiOrtuData | null>(() =>
-    gasService.getHasilWawancaraOrtu(data.noPendaftaran, data.namaLengkap)
-  );
-  const [observasiSiswa, setObservasiSiswa] = useState<ObservasiSiswaData | null>(() =>
-    gasService.getObservasiSiswa(data.noPendaftaran, data.namaLengkap)
-  );
-  const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
-
-  const [downloadFeedback, setDownloadFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const tahunPelajaran = getAcademicYear();
-  const docRef = useRef<HTMLDivElement | null>(null);
-  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
-
-  // Sinkronkan data detail siswa, lampiran Wawancara Ortu & Observasi Siswa bila ada pembaruan database
-  useEffect(() => {
-    const syncAttachments = () => {
-      setSiswaDetail(gasService.getSiswaByNo(data.noPendaftaran));
-      setHasilWawancaraOrtu(gasService.getHasilWawancaraOrtu(data.noPendaftaran, data.namaLengkap));
-      setObservasiSiswa(gasService.getObservasiSiswa(data.noPendaftaran, data.namaLengkap));
-    };
-    syncAttachments();
-    window.addEventListener('spmb_db_updated', syncAttachments);
-    window.addEventListener('storage', syncAttachments);
-    return () => {
-      window.removeEventListener('spmb_db_updated', syncAttachments);
-      window.removeEventListener('storage', syncAttachments);
-    };
-  }, [data.noPendaftaran, data.namaLengkap]);
-
-  // Helper penampil nilai field (selalu menampilkan nilai atau '-' jika kosong)
-  const val = (...candidates: Array<string | number | undefined | null>): string => {
-    for (const c of candidates) {
-      if (c === 0 || c === '0') return '0';
-      if (c !== undefined && c !== null) {
-        const s = String(c).trim();
-        if (s !== '' && s !== '-') return s;
-      }
+// Helper penampil nilai field (selalu menampilkan nilai atau '-' jika kosong)
+const val = (...candidates: Array<string | number | undefined | null>): string => {
+  for (const c of candidates) {
+    if (c === 0 || c === '0') return '0';
+    if (c !== undefined && c !== null) {
+      const s = String(c).trim();
+      if (s !== '' && s !== '-') return s;
     }
-    return '-';
-  };
+  }
+  return '-';
+};
 
-  const valZeroAllowed = (...candidates: Array<string | number | undefined | null>): string => {
-    for (const c of candidates) {
-      if (c === 0 || c === '0') return '0';
-      if (c !== undefined && c !== null) {
-        const s = String(c).trim();
-        if (s !== '') return s;
-      }
+const valZeroAllowed = (...candidates: Array<string | number | undefined | null>): string => {
+  for (const c of candidates) {
+    if (c === 0 || c === '0') return '0';
+    if (c !== undefined && c !== null) {
+      const s = String(c).trim();
+      if (s !== '') return s;
     }
-    return '0';
-  };
+  }
+  return '0';
+};
 
-  const valWithUnit = (unit: string, ...candidates: Array<string | number | undefined | null>): string => {
-    const v = val(...candidates);
-    if (v === '-') return '-';
-    if (v.toLowerCase().includes(unit.toLowerCase())) return v;
-    return `${v} ${unit}`;
-  };
+const valWithUnit = (unit: string, ...candidates: Array<string | number | undefined | null>): string => {
+  const v = val(...candidates);
+  if (v === '-') return '-';
+  if (v.toLowerCase().includes(unit.toLowerCase())) return v;
+  return `${v} ${unit}`;
+};
 
-  // Generate QR Code untuk Lampiran Observasi Murid
-  useEffect(() => {
-    const noPend = observasiSiswa?.noPendaftaran || data.noPendaftaran || 'PD-2027';
-    const hostOrigin = typeof window !== 'undefined' && window.location ? window.location.origin : '';
-    const verifyUrl = `${hostOrigin}/?tab=cek-kelulusan&no=${encodeURIComponent(noPend)}&obs=verified`;
-
-    QRCode.toDataURL(verifyUrl, {
-      width: 320,
-      margin: 1,
-      color: { dark: '#000000', light: '#ffffff' },
-      errorCorrectionLevel: 'M'
-    })
-      .then((url) => setQrCodeUrl(url))
-      .catch(() => {});
-  }, [observasiSiswa?.noPendaftaran, data.noPendaftaran]);
-
-  // Preload logo kustom & sinkronkan data Kepala Sekolah dari Sheet "Setting"
-  useEffect(() => {
-    const syncAppSettings = () => {
-      const s = gasService.getAppSettings();
-      setKepsekNama(s.kepalaSekolahNama || 'ABU HARIPIN, M.Pd');
-      setKepsekNik((s.kepalaSekolahNik || '03.13.01.13').replace(/^NIK[\.\:\s]*/i, '').trim());
-    };
-    syncAppSettings();
-    window.addEventListener('spmb_settings_updated', syncAppSettings);
-    window.addEventListener('storage', syncAppSettings);
-
-    const rawLogo = gasService.getAppSettings().logoUrl;
-    if (!rawLogo || rawLogo === '/logo-smpit-pondok-duta.png') {
-      setLogoBase64(LOGO_PONDOK_DUTA_BASE64);
-      return () => {
-        window.removeEventListener('spmb_settings_updated', syncAppSettings);
-        window.removeEventListener('storage', syncAppSettings);
-      };
-    }
-    const resolvedUrl = gasService.resolveImageUrl(rawLogo);
-    if (!resolvedUrl) {
-      return () => {
-        window.removeEventListener('spmb_settings_updated', syncAppSettings);
-        window.removeEventListener('storage', syncAppSettings);
-      };
-    }
-
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = img.naturalWidth || 200;
-        canvas.height = img.naturalHeight || 200;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0);
-          setLogoBase64(canvas.toDataURL('image/png'));
-        }
-      } catch {
-        setLogoBase64(LOGO_PONDOK_DUTA_BASE64);
-      }
-    };
-    img.onerror = () => setLogoBase64(LOGO_PONDOK_DUTA_BASE64);
-    img.src = resolvedUrl;
-
-    return () => {
-      window.removeEventListener('spmb_settings_updated', syncAppSettings);
-      window.removeEventListener('storage', syncAppSettings);
-    };
-  }, []);
-
-  const handleDownloadPdf = async () => {
-    if (isDownloadingPdf) return;
-    setIsDownloadingPdf(true);
-    setDownloadFeedback(null);
-
-    try {
-      const docElement = docRef.current;
-      if (!docElement) {
-        throw new Error('Elemen dokumen buku induk tidak ditemukan');
-      }
-
-      const safeName = (data.namaLengkap || 'Murid').replace(/\s+/g, '_');
-      const safeNis = (data.nis || data.noPendaftaran || 'PD').replace(/\s+/g, '_');
-      const fileName = `Buku_Induk_Siswa_${safeNis}_${safeName}.pdf`;
-
-      await downloadElementAsPdf({
-        element: docElement,
-        fileName,
-        pdfTitle: `Buku Induk & Lampiran Seleksi Murid - ${data.namaLengkap}`,
-        footerText: `Buku Induk Siswa & Lampiran Resmi SMPIT Pondok Duta TP ${tahunPelajaran} · ${data.namaLengkap} (${data.noPendaftaran || '-'}) · Terdaftar & Sah.`,
-        margin: 10,
-        format: 'f4'
-      });
-
-      setDownloadFeedback({
-        type: 'success',
-        text: `Dokumen PDF "${fileName}" (Kertas F4: Buku Induk Lengkap 67 Item Data Murid + Lampiran Wawancara Ortu + Lampiran Observasi Murid) berhasil diunduh!`
-      });
-      setTimeout(() => setDownloadFeedback(null), 6000);
-    } catch (err) {
-      console.error('Gagal unduh PDF Buku Induk:', err);
-      setDownloadFeedback({
-        type: 'error',
-        text: 'Gagal mengunduh dokumen PDF Buku Induk. ' + (err instanceof Error ? err.message : '')
-      });
-    } finally {
-      setIsDownloadingPdf(false);
-    }
-  };
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
-
+export const BukuIndukOfficialDocument: React.FC<BukuIndukOfficialDocumentProps> = ({
+  data,
+  activeTab = 'all',
+  siswaDetail,
+  hasilWawancaraOrtu,
+  observasiSiswa,
+  qrCodeUrl,
+  logoBase64,
+  kepsekNama,
+  kepsekNik,
+  tahunPelajaran,
+  docRef,
+}) => {
   const rawWawancaraAnswers = Array.isArray(hasilWawancaraOrtu?.jsonAnswers)
     ? hasilWawancaraOrtu!.jsonAnswers.filter((item) => {
         const qUpper = (item?.question || '').toUpperCase();
@@ -564,7 +438,762 @@ export const BukuIndukPrintView: React.FC<Props> = ({ data, onClose }) => {
   );
 
   return (
-    <div 
+    <div
+      ref={docRef}
+      id="printable-buku-induk"
+      className="print-container max-w-3xl mx-auto space-y-6 text-slate-900 text-xs sm:text-[13px] leading-relaxed font-sans"
+      style={{ fontFamily: "'Plus Jakarta Sans', Arial, Helvetica, sans-serif" }}
+    >
+      {/* ================================================================= */}
+      {/* HALAMAN 1 (Buku Induk Lembar 1): NOMOR 1 s/d 36 DATA CALON MURID  */}
+      {/* ================================================================= */}
+      <div
+        className={`a4-page-slice bg-white p-6 sm:p-8 shadow-md border border-slate-200 rounded-2xl space-y-2.5 ${
+          activeTab !== 'all' && activeTab !== 'induk' ? 'hidden' : ''
+        }`}
+        style={{ fontFamily: "'Plus Jakarta Sans', Arial, Helvetica, sans-serif" }}
+      >
+        {/* KOP RESMI SEKOLAH */}
+        <div className="border-b-4 border-double border-slate-900 pb-2.5 flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-3.5 text-center sm:text-left">
+          <div className="w-16 h-16 shrink-0 p-1 bg-white border border-emerald-300 rounded-2xl flex items-center justify-center shadow-2xs">
+            <img
+              src={logoBase64 || LOGO_PONDOK_DUTA_BASE64}
+              alt="Logo Resmi SMPIT Pondok Duta"
+              className="w-full h-full object-contain"
+            />
+          </div>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="text-[10.5px] uppercase font-sans tracking-widest text-slate-600 font-bold">
+              YAYASAN PERGURUAN ISLAM PONDOK DUTA
+            </div>
+            <h1 className="text-lg sm:text-xl font-black font-sans tracking-wide text-slate-900 leading-tight">
+              SMPIT PONDOK DUTA
+            </h1>
+            <p className="text-[9.5px] text-slate-600 font-sans">
+              <span className="font-bold text-emerald-800">Terakreditasi &quot;A&quot; BAN-PDM</span> | NPSN: 20276180 | Perumahan Pondok Duta, Jl. Duta Plaza No. 1, Kel. Tugu, Kec. Cimanggis, Kota Depok 16451
+            </p>
+            <div className="mt-0.5 inline-block px-3 py-0.5 rounded bg-slate-900 text-white font-sans text-[10px] font-bold uppercase tracking-wider shadow-2xs">
+              LEMBAR DATA BUKU INDUK MURID LENGKAP (TP {tahunPelajaran})
+            </div>
+          </div>
+        </div>
+
+        {/* IDENTITAS POKOK BUKU INDUK */}
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 text-[11px]">
+          <div>
+            <span className="text-[9px] text-slate-500 uppercase block font-semibold">No. Urut Induk:</span>
+            <span className="font-mono font-bold text-slate-900">{data.noUrut || 1}</span>
+          </div>
+          <div>
+            <span className="text-[9px] text-slate-500 uppercase block font-semibold">Nomor Induk (NIS):</span>
+            <span className="font-mono font-black text-emerald-800">{val(data.nis)}</span>
+          </div>
+          <div>
+            <span className="text-[9px] text-slate-500 uppercase block font-semibold">NISN:</span>
+            <span className="font-mono font-bold text-slate-900">{val(data.nisn, siswaDetail?.nisn)}</span>
+          </div>
+          <div>
+            <span className="text-[9px] text-slate-500 uppercase block font-semibold">NIK Murid:</span>
+            <span className="font-mono font-bold text-slate-900">{val(data.nik, siswaDetail?.nik)}</span>
+          </div>
+          <div>
+            <span className="text-[9px] text-slate-500 uppercase block font-semibold">No. Pendaftaran:</span>
+            <span className="font-mono font-bold text-slate-700">{val(data.noPendaftaran, siswaDetail?.noPendaftaran)}</span>
+          </div>
+          <div>
+            <span className="text-[9px] text-slate-500 uppercase block font-semibold">Tgl Diterima:</span>
+            <span className="font-semibold text-slate-800">{val(data.tanggalDiterima)}</span>
+          </div>
+        </div>
+
+        {/* BAGIAN A: DATA PERSONAL CALON MURID (Nomor 1 s/d 23) */}
+        <div className="space-y-1">
+          <div className="font-bold text-[11px] uppercase bg-slate-800 text-white px-3 py-1 rounded tracking-wide shadow-2xs flex items-center justify-between">
+            <span>A. DATA PERSONAL &amp; TEMPAT TINGGAL MURID</span>
+            <span className="text-[9.5px] font-mono text-emerald-300">Nomor 1 s/d 23</span>
+          </div>
+          {renderNumberedTable(sec1Rows)}
+        </div>
+
+        {/* BAGIAN B: DATA KESEHATAN & FISIK MURID (Nomor 24 s/d 28) */}
+        <div className="space-y-1">
+          <div className="font-bold text-[11px] uppercase bg-slate-800 text-white px-3 py-1 rounded tracking-wide shadow-2xs flex items-center justify-between">
+            <span>B. DATA KESEHATAN &amp; FISIK JASMANI MURID</span>
+            <span className="text-[9.5px] font-mono text-emerald-300">Nomor 24 s/d 28</span>
+          </div>
+          {renderNumberedTable(sec2Rows)}
+        </div>
+
+        {/* BAGIAN C: DATA ASAL SEKOLAH MURID (Nomor 29 s/d 31) */}
+        <div className="space-y-1">
+          <div className="font-bold text-[11px] uppercase bg-slate-800 text-white px-3 py-1 rounded tracking-wide shadow-2xs flex items-center justify-between">
+            <span>C. DATA ASAL SEKOLAH SEBELUMNYA (SD / MI)</span>
+            <span className="text-[9.5px] font-mono text-emerald-300">Nomor 29 s/d 31</span>
+          </div>
+          {renderNumberedTable(sec3Rows)}
+        </div>
+
+        {/* BAGIAN D: DATA KEGEMARAN (HOBI) & PRESTASI MURID (Nomor 32 s/d 36) */}
+        <div className="space-y-1">
+          <div className="font-bold text-[11px] uppercase bg-slate-800 text-white px-3 py-1 rounded tracking-wide shadow-2xs flex items-center justify-between">
+            <span>D. DATA KEGEMARAN (HOBI), BEASISWA &amp; PRESTASI MURID</span>
+            <span className="text-[9.5px] font-mono text-emerald-300">Nomor 32 s/d 36</span>
+          </div>
+          {renderNumberedTable(sec4Rows)}
+        </div>
+
+        <div className="pt-1 text-right text-[9.5px] text-slate-400 font-medium border-t border-slate-100">
+          Buku Induk Lembar 1 dari 2 (Item 1 s/d 36) &bull; Dokumen Resmi Buku Induk Siswa SMPIT Pondok Duta
+        </div>
+      </div>
+
+      {/* ================================================================= */}
+      {/* HALAMAN 2 (Buku Induk Lembar 2): NOMOR 37 s/d 67 ORTU, WALI & TTD */}
+      {/* ================================================================= */}
+      <div
+        className={`a4-page-slice bg-white p-6 sm:p-8 shadow-md border border-slate-200 rounded-2xl space-y-3 ${
+          activeTab !== 'all' && activeTab !== 'induk' ? 'hidden' : ''
+        }`}
+        style={{ fontFamily: "'Plus Jakarta Sans', Arial, Helvetica, sans-serif" }}
+      >
+        {/* SUB-KOP LEMBAR LANJUTAN */}
+        <div className="border-b-2 border-slate-900 pb-2 flex items-center justify-between text-xs">
+          <div>
+            <div className="text-[10px] uppercase font-bold text-slate-500">
+              BUKU INDUK SISWA &bull; SMPIT PONDOK DUTA DEPOK
+            </div>
+            <div className="text-sm font-black text-slate-900">
+              {val(data.namaLengkap, siswaDetail?.namaLengkap)}{' '}
+              <span className="text-emerald-700 font-mono">({val(data.nis, data.noPendaftaran)})</span>
+            </div>
+          </div>
+          <div className="text-right text-[10px] text-slate-500 font-mono font-bold bg-slate-100 px-2.5 py-1 rounded">
+            Buku Induk (Lembar 2 • Item 37 s/d 67)
+          </div>
+        </div>
+
+        {/* SECTION E: KETERANGAN LENGKAP ORANG TUA KANDUNG & WALI (Nomor 37 s/d 67) */}
+        <div className="space-y-2.5">
+          <div className="font-bold text-[11px] uppercase bg-slate-800 text-white px-3 py-1.5 rounded tracking-wide shadow-2xs flex items-center justify-between">
+            <span>E. KETERANGAN LENGKAP ORANG TUA KANDUNG &amp; WALI MURID</span>
+            <span className="text-[9.5px] font-mono text-emerald-300">Nomor 37 s/d 67</span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* 1. Data Lengkap Ayah Kandung (Nomor 37 s/d 47) */}
+            <div className="border border-slate-200 p-3 rounded-xl bg-slate-50/70">
+              <div className="font-bold text-[11px] text-slate-900 border-b border-slate-200 pb-1.5 mb-1.5 flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-700"></span>
+                  <span>1. DATA AYAH KANDUNG</span>
+                </span>
+                <span className="text-[9.5px] font-mono text-slate-500">No. 37–47</span>
+              </div>
+              <table className="w-full text-[10.5px] border-collapse">
+                <tbody>
+                  {ayahRows.map((r) => (
+                    <tr key={r.no} className="border-b border-slate-100/80 last:border-b-0">
+                      <td className="w-6 py-1 text-slate-400 font-semibold align-top">{r.no}.</td>
+                      <td className="w-36 py-1 text-slate-600 font-medium align-top">{r.label.replace(/ Ayah$/i, '')}</td>
+                      <td className="w-2.5 py-1 text-slate-400 font-bold align-top">:</td>
+                      <td
+                        className={`py-1 align-top break-words ${
+                          r.bold ? 'font-bold text-slate-900' : 'text-slate-800'
+                        } ${r.mono ? 'font-mono' : ''}`}
+                      >
+                        {r.value}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* 2. Data Lengkap Ibu Kandung (Nomor 48 s/d 58) */}
+            <div className="border border-slate-200 p-3 rounded-xl bg-slate-50/70">
+              <div className="font-bold text-[11px] text-slate-900 border-b border-slate-200 pb-1.5 mb-1.5 flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-700"></span>
+                  <span>2. DATA IBU KANDUNG</span>
+                </span>
+                <span className="text-[9.5px] font-mono text-slate-500">No. 48–58</span>
+              </div>
+              <table className="w-full text-[10.5px] border-collapse">
+                <tbody>
+                  {ibuRows.map((r) => (
+                    <tr key={r.no} className="border-b border-slate-100/80 last:border-b-0">
+                      <td className="w-6 py-1 text-slate-400 font-semibold align-top">{r.no}.</td>
+                      <td className="w-36 py-1 text-slate-600 font-medium align-top">{r.label.replace(/ Ibu$/i, '')}</td>
+                      <td className="w-2.5 py-1 text-slate-400 font-bold align-top">:</td>
+                      <td
+                        className={`py-1 align-top break-words ${
+                          r.bold ? 'font-bold text-slate-900' : 'text-slate-800'
+                        } ${r.mono ? 'font-mono' : ''}`}
+                      >
+                        {r.value}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* 3. Data Lengkap Wali Murid (Nomor 59 s/d 67 — Selalu ditampilkan baik diisi maupun kosong) */}
+          <div className="border border-slate-200 p-3 rounded-xl bg-slate-50/70">
+            <div className="font-bold text-[11px] text-slate-900 border-b border-slate-200 pb-1.5 mb-1.5 flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-teal-700"></span>
+                <span>3. DATA WALI CALON MURID (DIISI JIKA TINGGAL BERSAMA WALI)</span>
+              </span>
+              <span className="text-[9.5px] font-mono text-slate-500">No. 59–67</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6">
+              <table className="w-full text-[10.5px] border-collapse">
+                <tbody>
+                  {waliRows.slice(0, 5).map((r) => (
+                    <tr key={r.no} className="border-b border-slate-100/80 last:border-b-0">
+                      <td className="w-6 py-1 text-slate-400 font-semibold align-top">{r.no}.</td>
+                      <td className="w-36 py-1 text-slate-600 font-medium align-top">{r.label.replace(/ Wali$/i, '')}</td>
+                      <td className="w-2.5 py-1 text-slate-400 font-bold align-top">:</td>
+                      <td
+                        className={`py-1 align-top break-words ${
+                          r.bold ? 'font-bold text-slate-900' : 'text-slate-800'
+                        } ${r.mono ? 'font-mono' : ''}`}
+                      >
+                        {r.value}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <table className="w-full text-[10.5px] border-collapse">
+                <tbody>
+                  {waliRows.slice(5).map((r) => (
+                    <tr key={r.no} className="border-b border-slate-100/80 last:border-b-0">
+                      <td className="w-6 py-1 text-slate-400 font-semibold align-top">{r.no}.</td>
+                      <td className="w-36 py-1 text-slate-600 font-medium align-top">{r.label.replace(/ Wali$/i, '')}</td>
+                      <td className="w-2.5 py-1 text-slate-400 font-bold align-top">:</td>
+                      <td
+                        className={`py-1 align-top break-words ${
+                          r.bold ? 'font-bold text-slate-900' : 'text-slate-800'
+                        } ${r.mono ? 'font-mono' : ''}`}
+                      >
+                        {r.value}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="border-t border-slate-100/80">
+                    <td className="w-6 py-1 text-slate-400 font-semibold align-top">&bull;</td>
+                    <td className="w-36 py-1 text-slate-600 font-medium align-top">Penghasilan Wali</td>
+                    <td className="w-2.5 py-1 text-slate-400 font-bold align-top">:</td>
+                    <td className="py-1 align-top text-slate-800">{val(data.penghasilanWali, siswaDetail?.penghasilanWali)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        {/* SECTION F: CATATAN PERKEMBANGAN SISWA */}
+        <div className="space-y-1.5">
+          <div className="font-bold text-[11px] uppercase bg-slate-800 text-white px-3 py-1.5 rounded tracking-wide shadow-2xs">
+            F. CATATAN KHUSUS &amp; KETERANGAN LAINNYA
+          </div>
+          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 min-h-[44px] leading-relaxed">
+            {data.catatanKhusus && data.catatanKhusus !== '-'
+              ? data.catatanKhusus
+              : 'Murid terdaftar secara sah di Buku Induk Murid SMPIT Pondok Duta. Memenuhi seluruh persyaratan administrasi dan dinyatakan resmi diterima sebagai murid baru.'}
+          </div>
+        </div>
+
+        {/* PENGESAHAN KEPALA SEKOLAH & TEMPAT PAS FOTO */}
+        <div className="pt-3 border-t-2 border-slate-900 flex items-end justify-between text-xs">
+          {/* 3x4 Pas Foto */}
+          <div className="w-24 h-32 border-2 border-dashed border-slate-400 rounded-xl flex flex-col items-center justify-center text-slate-400 text-[10px] text-center p-1.5 bg-slate-50 shadow-2xs">
+            <User className="w-6 h-6 mb-1 opacity-50" />
+            <span className="font-bold text-slate-600">Pas Foto<br />3 x 4 cm</span>
+            <span className="text-[8px] text-slate-400 mt-0.5">Warna</span>
+          </div>
+
+          {/* Tanda Tangan & Cap Kepala Sekolah */}
+          <div className="text-center space-y-1">
+            <div className="text-slate-800">
+              Depok, {data.tanggalDiterima || new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}
+            </div>
+            <div className="text-slate-600 font-semibold text-xs">
+              Kepala Sekolah SMPIT Pondok Duta,
+            </div>
+            <div className="h-16" aria-hidden="true" />
+            <div className="font-bold underline text-slate-900 text-sm tracking-wide">
+              {kepsekNama}
+            </div>
+            <div className="text-[11px] text-slate-700 font-mono font-semibold">
+              NIK. {kepsekNik}
+            </div>
+          </div>
+        </div>
+
+        <div className="pt-1.5 text-right text-[9.5px] text-slate-400 font-medium border-t border-slate-100">
+          Buku Induk Lembar 2 dari 2 (Item 37 s/d 67) &bull; Dokumen Resmi Buku Induk Siswa SMPIT Pondok Duta
+        </div>
+      </div>
+
+      {/* ================================================================= */}
+      {/* LAMPIRAN 1 (Kertas F4 Full-Width Flow): HASIL WAWANCARA ORANG TUA */}
+      {/* ================================================================= */}
+      <div
+        data-pdf-flow="true"
+        className={`a4-page-slice a4-page-top bg-white p-7 sm:p-10 shadow-md border border-slate-200 rounded-2xl space-y-4 ${
+          activeTab !== 'all' && activeTab !== 'wawancara_ortu' ? 'hidden' : ''
+        }`}
+        style={{ fontFamily: "'Plus Jakarta Sans', Arial, Helvetica, sans-serif" }}
+      >
+        {/* Kop Surat Resmi dengan Logo Sekolah */}
+        <div className="border-b-4 border-double border-emerald-900 pb-3 flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-4 text-center sm:text-left">
+          <div className="w-16 h-16 sm:w-20 sm:h-20 shrink-0 p-1 bg-white border border-emerald-200 rounded-2xl flex items-center justify-center shadow-2xs">
+            <img
+              src={logoBase64 || LOGO_PONDOK_DUTA_BASE64}
+              alt="Logo Resmi SMPIT Pondok Duta"
+              className="w-full h-full object-contain"
+            />
+          </div>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[11px] sm:text-xs font-bold tracking-widest text-emerald-800 uppercase">
+                YAYASAN PERGURUAN ISLAM PONDOK DUTA
+              </span>
+              <span className="px-2 py-0.5 rounded bg-emerald-900 text-white font-mono text-[9.5px] font-bold uppercase">
+                LAMPIRAN 1 BUKU INDUK • WAWANCARA ORTU
+              </span>
+            </div>
+            <div className="text-base sm:text-xl font-black text-slate-900 uppercase tracking-wide">
+              SMPIT PONDOK DUTA
+            </div>
+            <p className="text-[10px] text-slate-600 font-medium">
+              <span className="font-bold text-emerald-800">Terakreditasi &quot;A&quot; (BAN-PDM)</span> | NPSN: 20276180
+            </p>
+            <p className="text-[9.5px] text-slate-500 leading-snug">
+              Perumahan Pondok Duta, Jl. Duta Plaza No. 1, Kel. Tugu, Kec. Cimanggis, Kota Depok, Jawa Barat 16451
+            </p>
+            <p className="text-[9px] text-emerald-900 font-semibold">
+              Telp: (021) 29378301 · Website: smpitpondokduta.sch.id · Email: info@smpitpondokduta.sch.id
+            </p>
+          </div>
+        </div>
+
+        <div className="text-center pb-2 pt-1 border-b border-slate-200 space-y-0.5">
+          <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-slate-900 m-0">
+            HASIL WAWANCARA ORANG TUA MURID BARU (TP {tahunPelajaran})
+          </h2>
+          <div className="text-[11px] text-slate-600 font-mono font-bold">
+            Nomor: {nomorSuratWawancara}
+          </div>
+          <p className="text-[10px] text-slate-500 m-0 font-medium">
+            Tanggal Pelaksanaan Wawancara: {hasilWawancaraOrtu?.tanggalWawancara || data.tanggalDiterima || '-'}
+          </p>
+        </div>
+
+        {/* Biodata Box */}
+        <div className="border border-slate-300 rounded-xl p-3 sm:p-4 bg-slate-50 text-xs space-y-1.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-2">
+            <div className="flex"><span className="w-28 sm:w-32 font-bold text-slate-700 shrink-0">Nama Murid:</span> <span className="font-semibold text-slate-900">{hasilWawancaraOrtu?.namaSiswa || data.namaLengkap}</span></div>
+            <div className="flex"><span className="w-28 sm:w-32 font-bold text-slate-700 shrink-0">Nama Panggilan:</span> <span className="text-slate-900">{hasilWawancaraOrtu?.namaPanggilan || data.namaPanggilan || '-'}</span></div>
+            <div className="flex"><span className="w-28 sm:w-32 font-bold text-slate-700 shrink-0">Asal Sekolah:</span> <span className="text-slate-900">{hasilWawancaraOrtu?.sekolahAsal || data.asalSekolah || '-'}</span></div>
+            <div className="flex"><span className="w-28 sm:w-32 font-bold text-slate-700 shrink-0">Pewawancara:</span> <span className="font-semibold text-slate-900">{hasilWawancaraOrtu?.namaPewawancara || 'Tim Pewawancara OTM'}</span></div>
+            <div className="flex"><span className="w-28 sm:w-32 font-bold text-slate-700 shrink-0">Nama Ayah:</span> <span className="text-slate-900">{hasilWawancaraOrtu?.namaAyah || data.namaAyah || '-'}</span></div>
+            <div className="flex"><span className="w-28 sm:w-32 font-bold text-slate-700 shrink-0">Nama Ibu:</span> <span className="text-slate-900">{hasilWawancaraOrtu?.namaIbu || data.namaIbu || '-'}</span></div>
+          </div>
+        </div>
+
+        {/* Tabel Hasil Wawancara Orang Tua (Ukuran Penuh Kertas F4) */}
+        {rawWawancaraAnswers.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse border border-slate-400 text-xs">
+              <thead>
+                <tr className="bg-slate-200 text-slate-800">
+                  <th className="border border-slate-400 p-2 text-center w-[35%]">Pertanyaan / Topik</th>
+                  <th className="border border-slate-400 p-2 text-center w-[30%]">Data Awal / Jawaban Ortu (Ref)</th>
+                  <th className="border border-slate-400 p-2 text-center w-[35%]">Hasil Wawancara / Catatan</th>
+                </tr>
+              </thead>
+              <tbody>
+                {renderWawancaraTableRows(rawWawancaraAnswers)}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 space-y-1.5">
+            <div className="font-bold text-slate-900">Ringkasan Hasil Wawancara Orang Tua (OTM):</div>
+            <p>
+              Orang tua / wali dari <strong>{data.namaLengkap}</strong> ({data.noPendaftaran}) telah mengikuti tahapan Wawancara Orang Tua Calon Murid Baru SMPIT Pondok Duta dan menyetujui seluruh komitmen pendidikan serta tata tertib sekolah.
+            </p>
+            {hasilWawancaraOrtu?.catatanKhusus && hasilWawancaraOrtu.catatanKhusus !== '-' && (
+              <p className="font-medium text-emerald-900">
+                Catatan Pewawancara: {hasilWawancaraOrtu.catatanKhusus}
+              </p>
+            )}
+          </div>
+        )}
+
+        {renderWawancaraSignatureBlock()}
+      </div>
+
+      {/* ================================================================= */}
+      {/* LAMPIRAN 2 (Kertas F4 Full-Width Flow): MENGIKUTI LEMBAR OBSERVASI RESMI */}
+      {/* ================================================================= */}
+      <ObservasiSiswaOfficialDocument
+        data={effectiveObservasiData}
+        qrCodeUrl={qrCodeUrl}
+        logoUrl={logoBase64 || LOGO_PONDOK_DUTA_BASE64}
+        tahunPelajaran={tahunPelajaran}
+        id="lampiran-observasi-siswa"
+        dataPdfFlow={true}
+        badgeLabel="LAMPIRAN 2 BUKU INDUK • OBSERVASI MURID"
+        footerNote={`Lampiran 2 • Lembar Observasi Calon Murid Baru (${data.namaLengkap})`}
+        className={`a4-page-slice a4-page-top space-y-5 text-slate-900 text-xs bg-white p-6 sm:p-10 rounded-2xl shadow-md border border-slate-200 ${
+          activeTab !== 'all' && activeTab !== 'observasi_murid' ? 'hidden' : ''
+        }`}
+      />
+    </div>
+  );
+};
+
+async function waitForImagesInContainer(container: HTMLElement, timeoutMs = 2500): Promise<void> {
+  const imgs = Array.from(container.querySelectorAll('img'));
+  if (imgs.length === 0) return;
+  await Promise.race([
+    Promise.all(
+      imgs.map(
+        (img) =>
+          new Promise<void>((resolve) => {
+            if (img.complete && img.naturalWidth > 0) {
+              resolve();
+              return;
+            }
+            const done = () => resolve();
+            img.addEventListener('load', done, { once: true });
+            img.addEventListener('error', done, { once: true });
+          })
+      )
+    ),
+    new Promise<void>((resolve) => window.setTimeout(resolve, timeoutMs)),
+  ]);
+}
+
+async function resolveSchoolLogoBase64(): Promise<string> {
+  const rawLogo = gasService.getAppSettings().logoUrl;
+  if (!rawLogo || rawLogo === '/logo-smpit-pondok-duta.png') {
+    return LOGO_PONDOK_DUTA_BASE64;
+  }
+  if (rawLogo.startsWith('data:image/')) {
+    return rawLogo;
+  }
+  const resolvedUrl = gasService.resolveImageUrl(rawLogo);
+  if (!resolvedUrl) return LOGO_PONDOK_DUTA_BASE64;
+
+  return await new Promise<string>((resolve) => {
+    const timeout = window.setTimeout(() => resolve(LOGO_PONDOK_DUTA_BASE64), 2000);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      window.clearTimeout(timeout);
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || 200;
+        canvas.height = img.naturalHeight || 200;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0);
+          resolve(canvas.toDataURL('image/png'));
+          return;
+        }
+      } catch {
+        // fallback
+      }
+      resolve(LOGO_PONDOK_DUTA_BASE64);
+    };
+    img.onerror = () => {
+      window.clearTimeout(timeout);
+      resolve(LOGO_PONDOK_DUTA_BASE64);
+    };
+    img.src = resolvedUrl;
+  });
+}
+
+/**
+ * Merender dokumen resmi "Buku Induk Lengkap (67 Item) + Lampiran 1 Wawancara Ortu + Lampiran 2 Observasi Murid"
+ * dengan ukuran kertas F4 secara identik (offscreen) untuk diunggah ke Google Drive & ditautkan di Sheet Data Induk Sekolah.
+ */
+export async function generateBukuIndukPdfBase64(
+  data: DataIndukSiswa
+): Promise<{ pdfBase64: string; imgBase64: string; fileName: string }> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return { pdfBase64: '', imgBase64: '', fileName: '' };
+  }
+
+  const tahunPelajaran = getAcademicYear();
+  const appSettings = gasService.getAppSettings();
+  const kepsekNama = appSettings.kepalaSekolahNama || 'ABU HARIPIN, M.Pd';
+  const kepsekNik = (appSettings.kepalaSekolahNik || '03.13.01.13').replace(/^NIK[\.\:\s]*/i, '').trim();
+
+  const siswaDetail = gasService.getSiswaByNo(data.noPendaftaran);
+  const hasilWawancaraOrtu = gasService.getHasilWawancaraOrtu(data.noPendaftaran, data.namaLengkap);
+  const observasiSiswa = gasService.getObservasiSiswa(data.noPendaftaran, data.namaLengkap);
+
+  const noPend = observasiSiswa?.noPendaftaran || data.noPendaftaran || 'PD-2027';
+  const hostOrigin = window.location ? window.location.origin : '';
+  const verifyUrl = `${hostOrigin}/?tab=cek-kelulusan&no=${encodeURIComponent(noPend)}&obs=verified`;
+
+  const [qrCodeUrl, logoBase64] = await Promise.all([
+    QRCode.toDataURL(verifyUrl, {
+      width: 512,
+      margin: 1,
+      color: { dark: '#000000', light: '#ffffff' },
+      errorCorrectionLevel: 'M',
+    }).catch(() => ''),
+    resolveSchoolLogoBase64(),
+  ]);
+
+  const safeName = (data.namaLengkap || 'Murid').replace(/\s+/g, '_');
+  const safeNis = (data.nis || data.noPendaftaran || 'PD').replace(/\s+/g, '_');
+  const fileName = `Buku_Induk_Siswa_${safeNis}_${safeName}.pdf`;
+
+  const host = document.createElement('div');
+  host.style.position = 'fixed';
+  host.style.left = '-10000px';
+  host.style.top = '0';
+  host.style.width = '794px';
+  host.style.padding = '0';
+  host.style.background = '#ffffff';
+  host.style.pointerEvents = 'none';
+  host.style.zIndex = '-1';
+  document.body.appendChild(host);
+
+  const root = createRoot(host);
+  try {
+    root.render(
+      <BukuIndukOfficialDocument
+        data={data}
+        activeTab="all"
+        siswaDetail={siswaDetail}
+        hasilWawancaraOrtu={hasilWawancaraOrtu}
+        observasiSiswa={observasiSiswa}
+        qrCodeUrl={qrCodeUrl}
+        logoBase64={logoBase64}
+        kepsekNama={kepsekNama}
+        kepsekNik={kepsekNik}
+        tahunPelajaran={tahunPelajaran}
+      />
+    );
+
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    );
+    await waitForImagesInContainer(host, 2500);
+
+    const docEl = host.querySelector('#printable-buku-induk') as HTMLElement | null;
+    if (!docEl) {
+      throw new Error('Elemen dokumen Buku Induk offscreen tidak ditemukan');
+    }
+
+    return await generateElementPdfBase64({
+      element: docEl,
+      fileName,
+      pdfTitle: `Buku Induk & Lampiran Seleksi Murid - ${data.namaLengkap}`,
+      footerText: `Buku Induk Siswa & Lampiran Resmi SMPIT Pondok Duta TP ${tahunPelajaran} · ${data.namaLengkap} (${data.noPendaftaran || '-'}) · Terdaftar & Sah.`,
+      margin: 10,
+      format: 'f4',
+    });
+  } finally {
+    try {
+      root.unmount();
+    } catch {
+      // Abaikan error unmount
+    }
+    if (host.parentNode) {
+      host.parentNode.removeChild(host);
+    }
+  }
+}
+
+export const BukuIndukPrintView: React.FC<Props> = ({ data, onClose }) => {
+  const [logoBase64, setLogoBase64] = useState<string>(LOGO_PONDOK_DUTA_BASE64);
+  const [kepsekNama, setKepsekNama] = useState<string>(() => gasService.getAppSettings().kepalaSekolahNama || 'ABU HARIPIN, M.Pd');
+  const [kepsekNik, setKepsekNik] = useState<string>(() => (gasService.getAppSettings().kepalaSekolahNik || '03.13.01.13').replace(/^NIK[\.\:\s]*/i, '').trim());
+  const [activeTab, setActiveTab] = useState<PreviewSectionTab>('all');
+
+  const [siswaDetail, setSiswaDetail] = useState<DataSiswa | null>(() =>
+    gasService.getSiswaByNo(data.noPendaftaran)
+  );
+  const [hasilWawancaraOrtu, setHasilWawancaraOrtu] = useState<HasilObservasiOrtuData | null>(() =>
+    gasService.getHasilWawancaraOrtu(data.noPendaftaran, data.namaLengkap)
+  );
+  const [observasiSiswa, setObservasiSiswa] = useState<ObservasiSiswaData | null>(() =>
+    gasService.getObservasiSiswa(data.noPendaftaran, data.namaLengkap)
+  );
+  const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
+
+  const [downloadFeedback, setDownloadFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const tahunPelajaran = getAcademicYear();
+  const folderCode = getAcademicYearFolderCode();
+  const docRef = useRef<HTMLDivElement | null>(null);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [isUploadingDrive, setIsUploadingDrive] = useState(false);
+  const [drivePdfUrl, setDrivePdfUrl] = useState<string>(data.linkPdfBukuInduk || '');
+
+  // Sinkronkan data detail siswa, lampiran Wawancara Ortu & Observasi Siswa bila ada pembaruan database
+  useEffect(() => {
+    const syncAttachments = () => {
+      setSiswaDetail(gasService.getSiswaByNo(data.noPendaftaran));
+      setHasilWawancaraOrtu(gasService.getHasilWawancaraOrtu(data.noPendaftaran, data.namaLengkap));
+      setObservasiSiswa(gasService.getObservasiSiswa(data.noPendaftaran, data.namaLengkap));
+    };
+    syncAttachments();
+    window.addEventListener('spmb_db_updated', syncAttachments);
+    window.addEventListener('storage', syncAttachments);
+    return () => {
+      window.removeEventListener('spmb_db_updated', syncAttachments);
+      window.removeEventListener('storage', syncAttachments);
+    };
+  }, [data.noPendaftaran, data.namaLengkap]);
+
+  // Generate QR Code untuk Lampiran Observasi Murid
+  useEffect(() => {
+    const noPend = observasiSiswa?.noPendaftaran || data.noPendaftaran || 'PD-2027';
+    const hostOrigin = typeof window !== 'undefined' && window.location ? window.location.origin : '';
+    const verifyUrl = `${hostOrigin}/?tab=cek-kelulusan&no=${encodeURIComponent(noPend)}&obs=verified`;
+
+    QRCode.toDataURL(verifyUrl, {
+      width: 512,
+      margin: 1,
+      color: { dark: '#000000', light: '#ffffff' },
+      errorCorrectionLevel: 'M'
+    })
+      .then((url) => setQrCodeUrl(url))
+      .catch(() => {});
+  }, [observasiSiswa?.noPendaftaran, data.noPendaftaran]);
+
+  // Preload logo kustom & sinkronkan data Kepala Sekolah dari Sheet "Setting"
+  useEffect(() => {
+    const syncAppSettings = () => {
+      const s = gasService.getAppSettings();
+      setKepsekNama(s.kepalaSekolahNama || 'ABU HARIPIN, M.Pd');
+      setKepsekNik((s.kepalaSekolahNik || '03.13.01.13').replace(/^NIK[\.\:\s]*/i, '').trim());
+    };
+    syncAppSettings();
+    window.addEventListener('spmb_settings_updated', syncAppSettings);
+    window.addEventListener('storage', syncAppSettings);
+
+    resolveSchoolLogoBase64().then((b64) => setLogoBase64(b64));
+
+    return () => {
+      window.removeEventListener('spmb_settings_updated', syncAppSettings);
+      window.removeEventListener('storage', syncAppSettings);
+    };
+  }, []);
+
+  const handleDownloadPdf = async () => {
+    if (isDownloadingPdf) return;
+    setIsDownloadingPdf(true);
+    setDownloadFeedback(null);
+
+    try {
+      const docElement = docRef.current;
+      if (!docElement) {
+        throw new Error('Elemen dokumen buku induk tidak ditemukan');
+      }
+
+      const safeName = (data.namaLengkap || 'Murid').replace(/\s+/g, '_');
+      const safeNis = (data.nis || data.noPendaftaran || 'PD').replace(/\s+/g, '_');
+      const fileName = `Buku_Induk_Siswa_${safeNis}_${safeName}.pdf`;
+
+      await downloadElementAsPdf({
+        element: docElement,
+        fileName,
+        pdfTitle: `Buku Induk & Lampiran Seleksi Murid - ${data.namaLengkap}`,
+        footerText: `Buku Induk Siswa & Lampiran Resmi SMPIT Pondok Duta TP ${tahunPelajaran} · ${data.namaLengkap} (${data.noPendaftaran || '-'}) · Terdaftar & Sah.`,
+        margin: 10,
+        format: 'f4'
+      });
+
+      setDownloadFeedback({
+        type: 'success',
+        text: `Dokumen PDF "${fileName}" (Kertas F4: Buku Induk Lengkap 67 Item Data Murid + Lampiran Wawancara Ortu + Lampiran Observasi Murid) berhasil diunduh!`
+      });
+      setTimeout(() => setDownloadFeedback(null), 6000);
+    } catch (err) {
+      console.error('Gagal unduh PDF Buku Induk:', err);
+      setDownloadFeedback({
+        type: 'error',
+        text: 'Gagal mengunduh dokumen PDF Buku Induk. ' + (err instanceof Error ? err.message : '')
+      });
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
+
+  const handleSavePdfToDrive = async () => {
+    if (isUploadingDrive) return;
+    setIsUploadingDrive(true);
+    setDownloadFeedback(null);
+
+    try {
+      const docElement = docRef.current;
+      let pdfBase64 = '';
+      if (docElement) {
+        try {
+          const safeName = (data.namaLengkap || 'Murid').replace(/\s+/g, '_');
+          const safeNis = (data.nis || data.noPendaftaran || 'PD').replace(/\s+/g, '_');
+          const fileName = `Buku_Induk_Siswa_${safeNis}_${safeName}.pdf`;
+          const generated = await generateElementPdfBase64({
+            element: docElement,
+            fileName,
+            pdfTitle: `Buku Induk & Lampiran Seleksi Murid - ${data.namaLengkap}`,
+            footerText: `Buku Induk Siswa & Lampiran Resmi SMPIT Pondok Duta TP ${tahunPelajaran} · ${data.namaLengkap} (${data.noPendaftaran || '-'}) · Terdaftar & Sah.`,
+            margin: 10,
+            format: 'f4'
+          });
+          pdfBase64 = generated.pdfBase64 || '';
+        } catch {
+          pdfBase64 = '';
+        }
+      }
+
+      const res = await gasService.saveBukuIndukPdfToDrive(data, pdfBase64 || undefined);
+      if (res.success && res.pdfUrl) {
+        setDrivePdfUrl(res.pdfUrl);
+        setDownloadFeedback({
+          type: 'success',
+          text: res.message
+        });
+      } else {
+        setDownloadFeedback({
+          type: 'error',
+          text: res.message
+        });
+      }
+      setTimeout(() => setDownloadFeedback(null), 6500);
+    } catch (err) {
+      setDownloadFeedback({
+        type: 'error',
+        text: 'Gagal menyimpan PDF Buku Induk ke Drive. ' + (err instanceof Error ? err.message : '')
+      });
+    } finally {
+      setIsUploadingDrive(false);
+    }
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
+  return (
+    <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-xs p-2 sm:p-4 md:p-6 animate-in fade-in duration-200"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
@@ -577,7 +1206,7 @@ export const BukuIndukPrintView: React.FC<Props> = ({ data, onClose }) => {
         }
       `}</style>
       <div className="w-full max-w-4xl bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-200 flex flex-col h-[94vh] sm:max-h-[92vh] overflow-hidden my-auto font-sans">
-        
+
         {/* Controls Header */}
         <div className="no-print flex items-center justify-between px-4 sm:px-6 py-3 sm:py-3.5 border-b border-slate-200 bg-slate-50 shrink-0 z-10 gap-2">
           <div className="min-w-0 flex-1 pr-1">
@@ -665,429 +1294,19 @@ export const BukuIndukPrintView: React.FC<Props> = ({ data, onClose }) => {
 
         {/* Scrollable Document Body */}
         <div className="overflow-y-auto flex-1 p-3 sm:p-6 bg-slate-100/70 custom-scrollbar space-y-6">
-          <div 
-            ref={docRef} 
-            id="printable-buku-induk" 
-            className="print-container max-w-3xl mx-auto space-y-6 text-slate-900 text-xs sm:text-[13px] leading-relaxed font-sans"
-            style={{ fontFamily: "'Plus Jakarta Sans', Arial, Helvetica, sans-serif" }}
-          >
-            {/* ================================================================= */}
-            {/* HALAMAN 1 (Buku Induk Lembar 1): NOMOR 1 s/d 36 DATA CALON MURID  */}
-            {/* ================================================================= */}
-            <div 
-              className={`a4-page-slice bg-white p-6 sm:p-8 shadow-md border border-slate-200 rounded-2xl space-y-2.5 ${
-                activeTab !== 'all' && activeTab !== 'induk' ? 'hidden' : ''
-              }`}
-              style={{ fontFamily: "'Plus Jakarta Sans', Arial, Helvetica, sans-serif" }}
-            >
-              {/* KOP RESMI SEKOLAH */}
-              <div className="border-b-4 border-double border-slate-900 pb-2.5 flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-3.5 text-center sm:text-left">
-                <div className="w-16 h-16 shrink-0 p-1 bg-white border border-emerald-300 rounded-2xl flex items-center justify-center shadow-2xs">
-                  <img
-                    src={logoBase64 || LOGO_PONDOK_DUTA_BASE64}
-                    alt="Logo Resmi SMPIT Pondok Duta"
-                    className="w-full h-full object-contain"
-                  />
-                </div>
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="text-[10.5px] uppercase font-sans tracking-widest text-slate-600 font-bold">
-                    YAYASAN PERGURUAN ISLAM PONDOK DUTA
-                  </div>
-                  <h1 className="text-lg sm:text-xl font-black font-sans tracking-wide text-slate-900 leading-tight">
-                    SMPIT PONDOK DUTA
-                  </h1>
-                  <p className="text-[9.5px] text-slate-600 font-sans">
-                    <span className="font-bold text-emerald-800">Terakreditasi &quot;A&quot; BAN-PDM</span> | NPSN: 20276180 | Perumahan Pondok Duta, Jl. Duta Plaza No. 1, Kel. Tugu, Kec. Cimanggis, Kota Depok 16451
-                  </p>
-                  <div className="mt-0.5 inline-block px-3 py-0.5 rounded bg-slate-900 text-white font-sans text-[10px] font-bold uppercase tracking-wider shadow-2xs">
-                    LEMBAR DATA BUKU INDUK MURID LENGKAP (TP {tahunPelajaran})
-                  </div>
-                </div>
-              </div>
-
-              {/* IDENTITAS POKOK BUKU INDUK */}
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 text-[11px]">
-                <div>
-                  <span className="text-[9px] text-slate-500 uppercase block font-semibold">No. Urut Induk:</span>
-                  <span className="font-mono font-bold text-slate-900">{data.noUrut || 1}</span>
-                </div>
-                <div>
-                  <span className="text-[9px] text-slate-500 uppercase block font-semibold">Nomor Induk (NIS):</span>
-                  <span className="font-mono font-black text-emerald-800">{val(data.nis)}</span>
-                </div>
-                <div>
-                  <span className="text-[9px] text-slate-500 uppercase block font-semibold">NISN:</span>
-                  <span className="font-mono font-bold text-slate-900">{val(data.nisn, siswaDetail?.nisn)}</span>
-                </div>
-                <div>
-                  <span className="text-[9px] text-slate-500 uppercase block font-semibold">NIK Murid:</span>
-                  <span className="font-mono font-bold text-slate-900">{val(data.nik, siswaDetail?.nik)}</span>
-                </div>
-                <div>
-                  <span className="text-[9px] text-slate-500 uppercase block font-semibold">No. Pendaftaran:</span>
-                  <span className="font-mono font-bold text-slate-700">{val(data.noPendaftaran, siswaDetail?.noPendaftaran)}</span>
-                </div>
-                <div>
-                  <span className="text-[9px] text-slate-500 uppercase block font-semibold">Tgl Diterima:</span>
-                  <span className="font-semibold text-slate-800">{val(data.tanggalDiterima)}</span>
-                </div>
-              </div>
-
-              {/* BAGIAN A: DATA PERSONAL CALON MURID (Nomor 1 s/d 23) */}
-              <div className="space-y-1">
-                <div className="font-bold text-[11px] uppercase bg-slate-800 text-white px-3 py-1 rounded tracking-wide shadow-2xs flex items-center justify-between">
-                  <span>A. DATA PERSONAL &amp; TEMPAT TINGGAL MURID</span>
-                  <span className="text-[9.5px] font-mono text-emerald-300">Nomor 1 s/d 23</span>
-                </div>
-                {renderNumberedTable(sec1Rows)}
-              </div>
-
-              {/* BAGIAN B: DATA KESEHATAN & FISIK MURID (Nomor 24 s/d 28) */}
-              <div className="space-y-1">
-                <div className="font-bold text-[11px] uppercase bg-slate-800 text-white px-3 py-1 rounded tracking-wide shadow-2xs flex items-center justify-between">
-                  <span>B. DATA KESEHATAN &amp; FISIK JASMANI MURID</span>
-                  <span className="text-[9.5px] font-mono text-emerald-300">Nomor 24 s/d 28</span>
-                </div>
-                {renderNumberedTable(sec2Rows)}
-              </div>
-
-              {/* BAGIAN C: DATA ASAL SEKOLAH MURID (Nomor 29 s/d 31) */}
-              <div className="space-y-1">
-                <div className="font-bold text-[11px] uppercase bg-slate-800 text-white px-3 py-1 rounded tracking-wide shadow-2xs flex items-center justify-between">
-                  <span>C. DATA ASAL SEKOLAH SEBELUMNYA (SD / MI)</span>
-                  <span className="text-[9.5px] font-mono text-emerald-300">Nomor 29 s/d 31</span>
-                </div>
-                {renderNumberedTable(sec3Rows)}
-              </div>
-
-              {/* BAGIAN D: DATA KEGEMARAN (HOBI) & PRESTASI MURID (Nomor 32 s/d 36) */}
-              <div className="space-y-1">
-                <div className="font-bold text-[11px] uppercase bg-slate-800 text-white px-3 py-1 rounded tracking-wide shadow-2xs flex items-center justify-between">
-                  <span>D. DATA KEGEMARAN (HOBI), BEASISWA &amp; PRESTASI MURID</span>
-                  <span className="text-[9.5px] font-mono text-emerald-300">Nomor 32 s/d 36</span>
-                </div>
-                {renderNumberedTable(sec4Rows)}
-              </div>
-
-              <div className="pt-1 text-right text-[9.5px] text-slate-400 font-medium border-t border-slate-100">
-                Buku Induk Lembar 1 dari 2 (Item 1 s/d 36) &bull; Dokumen Resmi Buku Induk Siswa SMPIT Pondok Duta
-              </div>
-            </div>
-
-            {/* ================================================================= */}
-            {/* HALAMAN 2 (Buku Induk Lembar 2): NOMOR 37 s/d 67 ORTU, WALI & TTD */}
-            {/* ================================================================= */}
-            <div 
-              className={`a4-page-slice bg-white p-6 sm:p-8 shadow-md border border-slate-200 rounded-2xl space-y-3 ${
-                activeTab !== 'all' && activeTab !== 'induk' ? 'hidden' : ''
-              }`}
-              style={{ fontFamily: "'Plus Jakarta Sans', Arial, Helvetica, sans-serif" }}
-            >
-              {/* SUB-KOP LEMBAR LANJUTAN */}
-              <div className="border-b-2 border-slate-900 pb-2 flex items-center justify-between text-xs">
-                <div>
-                  <div className="text-[10px] uppercase font-bold text-slate-500">
-                    BUKU INDUK SISWA &bull; SMPIT PONDOK DUTA DEPOK
-                  </div>
-                  <div className="text-sm font-black text-slate-900">
-                    {val(data.namaLengkap, siswaDetail?.namaLengkap)}{' '}
-                    <span className="text-emerald-700 font-mono">({val(data.nis, data.noPendaftaran)})</span>
-                  </div>
-                </div>
-                <div className="text-right text-[10px] text-slate-500 font-mono font-bold bg-slate-100 px-2.5 py-1 rounded">
-                  Buku Induk (Lembar 2 • Item 37 s/d 67)
-                </div>
-              </div>
-
-              {/* SECTION E: KETERANGAN LENGKAP ORANG TUA KANDUNG & WALI (Nomor 37 s/d 67) */}
-              <div className="space-y-2.5">
-                <div className="font-bold text-[11px] uppercase bg-slate-800 text-white px-3 py-1.5 rounded tracking-wide shadow-2xs flex items-center justify-between">
-                  <span>E. KETERANGAN LENGKAP ORANG TUA KANDUNG &amp; WALI MURID</span>
-                  <span className="text-[9.5px] font-mono text-emerald-300">Nomor 37 s/d 67</span>
-                </div>
-                
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* 1. Data Lengkap Ayah Kandung (Nomor 37 s/d 47) */}
-                  <div className="border border-slate-200 p-3 rounded-xl bg-slate-50/70">
-                    <div className="font-bold text-[11px] text-slate-900 border-b border-slate-200 pb-1.5 mb-1.5 flex items-center justify-between">
-                      <span className="flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-emerald-700"></span>
-                        <span>1. DATA AYAH KANDUNG</span>
-                      </span>
-                      <span className="text-[9.5px] font-mono text-slate-500">No. 37–47</span>
-                    </div>
-                    <table className="w-full text-[10.5px] border-collapse">
-                      <tbody>
-                        {ayahRows.map((r) => (
-                          <tr key={r.no} className="border-b border-slate-100/80 last:border-b-0">
-                            <td className="w-6 py-1 text-slate-400 font-semibold align-top">{r.no}.</td>
-                            <td className="w-36 py-1 text-slate-600 font-medium align-top">{r.label.replace(/ Ayah$/i, '')}</td>
-                            <td className="w-2.5 py-1 text-slate-400 font-bold align-top">:</td>
-                            <td
-                              className={`py-1 align-top break-words ${
-                                r.bold ? 'font-bold text-slate-900' : 'text-slate-800'
-                              } ${r.mono ? 'font-mono' : ''}`}
-                            >
-                              {r.value}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {/* 2. Data Lengkap Ibu Kandung (Nomor 48 s/d 58) */}
-                  <div className="border border-slate-200 p-3 rounded-xl bg-slate-50/70">
-                    <div className="font-bold text-[11px] text-slate-900 border-b border-slate-200 pb-1.5 mb-1.5 flex items-center justify-between">
-                      <span className="flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-emerald-700"></span>
-                        <span>2. DATA IBU KANDUNG</span>
-                      </span>
-                      <span className="text-[9.5px] font-mono text-slate-500">No. 48–58</span>
-                    </div>
-                    <table className="w-full text-[10.5px] border-collapse">
-                      <tbody>
-                        {ibuRows.map((r) => (
-                          <tr key={r.no} className="border-b border-slate-100/80 last:border-b-0">
-                            <td className="w-6 py-1 text-slate-400 font-semibold align-top">{r.no}.</td>
-                            <td className="w-36 py-1 text-slate-600 font-medium align-top">{r.label.replace(/ Ibu$/i, '')}</td>
-                            <td className="w-2.5 py-1 text-slate-400 font-bold align-top">:</td>
-                            <td
-                              className={`py-1 align-top break-words ${
-                                r.bold ? 'font-bold text-slate-900' : 'text-slate-800'
-                              } ${r.mono ? 'font-mono' : ''}`}
-                            >
-                              {r.value}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {/* 3. Data Lengkap Wali Murid (Nomor 59 s/d 67 — Selalu ditampilkan baik diisi maupun kosong) */}
-                <div className="border border-slate-200 p-3 rounded-xl bg-slate-50/70">
-                  <div className="font-bold text-[11px] text-slate-900 border-b border-slate-200 pb-1.5 mb-1.5 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-teal-700"></span>
-                      <span>3. DATA WALI CALON MURID (DIISI JIKA TINGGAL BERSAMA WALI)</span>
-                    </span>
-                    <span className="text-[9.5px] font-mono text-slate-500">No. 59–67</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6">
-                    <table className="w-full text-[10.5px] border-collapse">
-                      <tbody>
-                        {waliRows.slice(0, 5).map((r) => (
-                          <tr key={r.no} className="border-b border-slate-100/80 last:border-b-0">
-                            <td className="w-6 py-1 text-slate-400 font-semibold align-top">{r.no}.</td>
-                            <td className="w-36 py-1 text-slate-600 font-medium align-top">{r.label.replace(/ Wali$/i, '')}</td>
-                            <td className="w-2.5 py-1 text-slate-400 font-bold align-top">:</td>
-                            <td
-                              className={`py-1 align-top break-words ${
-                                r.bold ? 'font-bold text-slate-900' : 'text-slate-800'
-                              } ${r.mono ? 'font-mono' : ''}`}
-                            >
-                              {r.value}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    <table className="w-full text-[10.5px] border-collapse">
-                      <tbody>
-                        {waliRows.slice(5).map((r) => (
-                          <tr key={r.no} className="border-b border-slate-100/80 last:border-b-0">
-                            <td className="w-6 py-1 text-slate-400 font-semibold align-top">{r.no}.</td>
-                            <td className="w-36 py-1 text-slate-600 font-medium align-top">{r.label.replace(/ Wali$/i, '')}</td>
-                            <td className="w-2.5 py-1 text-slate-400 font-bold align-top">:</td>
-                            <td
-                              className={`py-1 align-top break-words ${
-                                r.bold ? 'font-bold text-slate-900' : 'text-slate-800'
-                              } ${r.mono ? 'font-mono' : ''}`}
-                            >
-                              {r.value}
-                            </td>
-                          </tr>
-                        ))}
-                        <tr className="border-t border-slate-100/80">
-                          <td className="w-6 py-1 text-slate-400 font-semibold align-top">&bull;</td>
-                          <td className="w-36 py-1 text-slate-600 font-medium align-top">Penghasilan Wali</td>
-                          <td className="w-2.5 py-1 text-slate-400 font-bold align-top">:</td>
-                          <td className="py-1 align-top text-slate-800">{val(data.penghasilanWali, siswaDetail?.penghasilanWali)}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-
-              {/* SECTION F: CATATAN PERKEMBANGAN SISWA */}
-              <div className="space-y-1.5">
-                <div className="font-bold text-[11px] uppercase bg-slate-800 text-white px-3 py-1.5 rounded tracking-wide shadow-2xs">
-                  F. CATATAN KHUSUS &amp; KETERANGAN LAINNYA
-                </div>
-                <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 min-h-[44px] leading-relaxed">
-                  {data.catatanKhusus && data.catatanKhusus !== '-' 
-                    ? data.catatanKhusus 
-                    : 'Murid terdaftar secara sah di Buku Induk Murid SMPIT Pondok Duta. Memenuhi seluruh persyaratan administrasi dan dinyatakan resmi diterima sebagai murid baru.'}
-                </div>
-              </div>
-
-              {/* PENGESAHAN KEPALA SEKOLAH & TEMPAT PAS FOTO */}
-              <div className="pt-3 border-t-2 border-slate-900 flex items-end justify-between text-xs">
-                {/* 3x4 Pas Foto */}
-                <div className="w-24 h-32 border-2 border-dashed border-slate-400 rounded-xl flex flex-col items-center justify-center text-slate-400 text-[10px] text-center p-1.5 bg-slate-50 shadow-2xs">
-                  <User className="w-6 h-6 mb-1 opacity-50" />
-                  <span className="font-bold text-slate-600">Pas Foto<br/>3 x 4 cm</span>
-                  <span className="text-[8px] text-slate-400 mt-0.5">Warna</span>
-                </div>
-
-                {/* Tanda Tangan & Cap Kepala Sekolah */}
-                <div className="text-center space-y-1">
-                  <div className="text-slate-800">
-                    Depok, {data.tanggalDiterima || new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}
-                  </div>
-                  <div className="text-slate-600 font-semibold text-xs">
-                    Kepala Sekolah SMPIT Pondok Duta,
-                  </div>
-                  <div className="h-14 flex items-center justify-center">
-                    <span className="text-[10px] font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                      [Tanda Tangan &amp; Stempel Resmi]
-                    </span>
-                  </div>
-                  <div className="font-bold underline text-slate-900 text-sm tracking-wide">
-                    {kepsekNama}
-                  </div>
-                  <div className="text-[11px] text-slate-700 font-mono font-semibold">
-                    NIK. {kepsekNik}
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-1.5 text-right text-[9.5px] text-slate-400 font-medium border-t border-slate-100">
-                Buku Induk Lembar 2 dari 2 (Item 37 s/d 67) &bull; Dokumen Resmi Buku Induk Siswa SMPIT Pondok Duta
-              </div>
-            </div>
-
-            {/* ================================================================= */}
-            {/* LAMPIRAN 1 (Kertas F4 Full-Width Flow): HASIL WAWANCARA ORANG TUA */}
-            {/* ================================================================= */}
-            <div
-              data-pdf-flow="true"
-              className={`a4-page-slice a4-page-top bg-white p-7 sm:p-10 shadow-md border border-slate-200 rounded-2xl space-y-4 ${
-                activeTab !== 'all' && activeTab !== 'wawancara_ortu' ? 'hidden' : ''
-              }`}
-              style={{ fontFamily: "'Plus Jakarta Sans', Arial, Helvetica, sans-serif" }}
-            >
-              {/* Kop Surat Resmi dengan Logo Sekolah */}
-              <div className="border-b-4 border-double border-emerald-900 pb-3 flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-4 text-center sm:text-left">
-                <div className="w-16 h-16 sm:w-20 sm:h-20 shrink-0 p-1 bg-white border border-emerald-200 rounded-2xl flex items-center justify-center shadow-2xs">
-                  <img
-                    src={logoBase64 || LOGO_PONDOK_DUTA_BASE64}
-                    alt="Logo Resmi SMPIT Pondok Duta"
-                    className="w-full h-full object-contain"
-                  />
-                </div>
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-[11px] sm:text-xs font-bold tracking-widest text-emerald-800 uppercase">
-                      YAYASAN PERGURUAN ISLAM PONDOK DUTA
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-emerald-900 text-white font-mono text-[9.5px] font-bold uppercase">
-                      LAMPIRAN 1 BUKU INDUK • WAWANCARA ORTU
-                    </span>
-                  </div>
-                  <div className="text-base sm:text-xl font-black text-slate-900 uppercase tracking-wide">
-                    SMPIT PONDOK DUTA
-                  </div>
-                  <p className="text-[10px] text-slate-600 font-medium">
-                    <span className="font-bold text-emerald-800">Terakreditasi "A" (BAN-PDM)</span> | NPSN: 20276180
-                  </p>
-                  <p className="text-[9.5px] text-slate-500 leading-snug">
-                    Perumahan Pondok Duta, Jl. Duta Plaza No. 1, Kel. Tugu, Kec. Cimanggis, Kota Depok, Jawa Barat 16451
-                  </p>
-                  <p className="text-[9px] text-emerald-900 font-semibold">
-                    Telp: (021) 29378301 · Website: smpitpondokduta.sch.id · Email: info@smpitpondokduta.sch.id
-                  </p>
-                </div>
-              </div>
-
-              <div className="text-center pb-2 pt-1 border-b border-slate-200 space-y-0.5">
-                <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-slate-900 m-0">
-                  HASIL WAWANCARA ORANG TUA MURID BARU (TP {tahunPelajaran})
-                </h2>
-                <div className="text-[11px] text-slate-600 font-mono font-bold">
-                  Nomor: {nomorSuratWawancara}
-                </div>
-                <p className="text-[10px] text-slate-500 m-0 font-medium">
-                  Tanggal Pelaksanaan Wawancara: {hasilWawancaraOrtu?.tanggalWawancara || data.tanggalDiterima || '-'}
-                </p>
-              </div>
-
-              {/* Biodata Box */}
-              <div className="border border-slate-300 rounded-xl p-3 sm:p-4 bg-slate-50 text-xs space-y-1.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-2">
-                  <div className="flex"><span className="w-28 sm:w-32 font-bold text-slate-700 shrink-0">Nama Murid:</span> <span className="font-semibold text-slate-900">{hasilWawancaraOrtu?.namaSiswa || data.namaLengkap}</span></div>
-                  <div className="flex"><span className="w-28 sm:w-32 font-bold text-slate-700 shrink-0">Nama Panggilan:</span> <span className="text-slate-900">{hasilWawancaraOrtu?.namaPanggilan || data.namaPanggilan || '-'}</span></div>
-                  <div className="flex"><span className="w-28 sm:w-32 font-bold text-slate-700 shrink-0">Asal Sekolah:</span> <span className="text-slate-900">{hasilWawancaraOrtu?.sekolahAsal || data.asalSekolah || '-'}</span></div>
-                  <div className="flex"><span className="w-28 sm:w-32 font-bold text-slate-700 shrink-0">Pewawancara:</span> <span className="font-semibold text-slate-900">{hasilWawancaraOrtu?.namaPewawancara || 'Tim Pewawancara OTM'}</span></div>
-                  <div className="flex"><span className="w-28 sm:w-32 font-bold text-slate-700 shrink-0">Nama Ayah:</span> <span className="text-slate-900">{hasilWawancaraOrtu?.namaAyah || data.namaAyah || '-'}</span></div>
-                  <div className="flex"><span className="w-28 sm:w-32 font-bold text-slate-700 shrink-0">Nama Ibu:</span> <span className="text-slate-900">{hasilWawancaraOrtu?.namaIbu || data.namaIbu || '-'}</span></div>
-                </div>
-              </div>
-
-              {/* Tabel Hasil Wawancara Orang Tua (Ukuran Penuh Kertas F4) */}
-              {rawWawancaraAnswers.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse border border-slate-400 text-xs">
-                    <thead>
-                      <tr className="bg-slate-200 text-slate-800">
-                        <th className="border border-slate-400 p-2 text-center w-[35%]">Pertanyaan / Topik</th>
-                        <th className="border border-slate-400 p-2 text-center w-[30%]">Data Awal / Jawaban Ortu (Ref)</th>
-                        <th className="border border-slate-400 p-2 text-center w-[35%]">Hasil Wawancara / Catatan</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {renderWawancaraTableRows(rawWawancaraAnswers)}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 space-y-1.5">
-                  <div className="font-bold text-slate-900">Ringkasan Hasil Wawancara Orang Tua (OTM):</div>
-                  <p>
-                    Orang tua / wali dari <strong>{data.namaLengkap}</strong> ({data.noPendaftaran}) telah mengikuti tahapan Wawancara Orang Tua Calon Murid Baru SMPIT Pondok Duta dan menyetujui seluruh komitmen pendidikan serta tata tertib sekolah.
-                  </p>
-                  {hasilWawancaraOrtu?.catatanKhusus && hasilWawancaraOrtu.catatanKhusus !== '-' && (
-                    <p className="font-medium text-emerald-900">
-                      Catatan Pewawancara: {hasilWawancaraOrtu.catatanKhusus}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {renderWawancaraSignatureBlock()}
-            </div>
-
-            {/* ================================================================= */}
-            {/* LAMPIRAN 2 (Kertas F4 Full-Width Flow): MENGIKUTI LEMBAR OBSERVASI RESMI */}
-            {/* ================================================================= */}
-            <ObservasiSiswaOfficialDocument
-              data={effectiveObservasiData}
-              qrCodeUrl={qrCodeUrl}
-              logoUrl={logoBase64 || LOGO_PONDOK_DUTA_BASE64}
-              tahunPelajaran={tahunPelajaran}
-              id="lampiran-observasi-siswa"
-              dataPdfFlow={true}
-              badgeLabel="LAMPIRAN 2 BUKU INDUK • OBSERVASI MURID"
-              footerNote={`Lampiran 2 • Lembar Observasi Calon Murid Baru (${data.namaLengkap})`}
-              className={`a4-page-slice a4-page-top space-y-5 text-slate-900 text-xs bg-white p-6 sm:p-10 rounded-2xl shadow-md border border-slate-200 ${
-                activeTab !== 'all' && activeTab !== 'observasi_murid' ? 'hidden' : ''
-              }`}
-            />
-
-          </div>
+          <BukuIndukOfficialDocument
+            data={data}
+            activeTab={activeTab}
+            siswaDetail={siswaDetail}
+            hasilWawancaraOrtu={hasilWawancaraOrtu}
+            observasiSiswa={observasiSiswa}
+            qrCodeUrl={qrCodeUrl}
+            logoBase64={logoBase64}
+            kepsekNama={kepsekNama}
+            kepsekNik={kepsekNik}
+            tahunPelajaran={tahunPelajaran}
+            docRef={docRef}
+          />
         </div>
 
         {/* Modal Bottom Action Bar (No Print - Single Unduh PDF button) */}
@@ -1098,7 +1317,37 @@ export const BukuIndukPrintView: React.FC<Props> = ({ data, onClose }) => {
               Buku Induk + Lampiran Wawancara Ortu &amp; Observasi: <strong>{data.namaLengkap}</strong> (NIS: {data.nis || '-'})
             </span>
           </div>
-          <div className="flex items-center gap-2 self-stretch sm:self-auto justify-end">
+          <div className="flex items-center gap-2 self-stretch sm:self-auto justify-end flex-wrap">
+            {drivePdfUrl && drivePdfUrl.includes('drive.google.com') && (
+              <a
+                href={drivePdfUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition inline-flex items-center gap-1.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>PDF Drive</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={handleSavePdfToDrive}
+              disabled={isUploadingDrive || isDownloadingPdf}
+              title={`Simpan/Perbarui PDF F4 ke Folder Google Drive (${folderCode}/Data Induk) & tautkan di Sheet`}
+              className="px-3.5 py-2 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 disabled:opacity-50 text-sky-900 text-xs font-bold transition inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              {isUploadingDrive ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-600" />
+                  <span>Menyimpan PDF F4 ke Drive...</span>
+                </>
+              ) : (
+                <>
+                  <UploadCloud className="w-3.5 h-3.5 text-sky-600" />
+                  <span>{drivePdfUrl ? 'Perbarui Drive' : 'Simpan ke Drive'}</span>
+                </>
+              )}
+            </button>
             <button
               onClick={onClose}
               className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-semibold transition cursor-pointer"

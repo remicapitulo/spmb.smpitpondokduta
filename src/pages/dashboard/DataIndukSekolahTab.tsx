@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { DataIndukSiswa, DataSiswa, StatusKelulusanInfo } from '../../types';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { DataIndukSiswa, DataSiswa, StatusKelulusanInfo, getAcademicYearFolderCode } from '../../types';
 import { gasService } from '../../services/gasService';
 import { BukuIndukPrintView } from './BukuIndukPrintView';
 import { CoverRaporPrintView } from './CoverRaporPrintView';
@@ -58,8 +58,10 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
 
   // Modal Generator NIS Otomatis
   const [showNisModal, setShowNisModal] = useState(false);
-  const [nisPrefix, setNisPrefix] = useState('2728');
+  const [nisPrefix, setNisPrefix] = useState(() => getAcademicYearFolderCode());
   const [nisStartNum, setNisStartNum] = useState(1);
+  const [savingPdfNoPend, setSavingPdfNoPend] = useState<string | null>(null);
+  const activeDriveFolderCode = getAcademicYearFolderCode();
 
   useEffect(() => {
     loadDataInduk();
@@ -73,6 +75,7 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
   }, []);
 
   const [dbTick, setDbTick] = useState(0);
+  const isAutoUpgradingF4Ref = useRef(false);
 
   const loadDataInduk = () => {
     const list = gasService.getDataIndukList();
@@ -85,6 +88,30 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
     });
     setEditingNisMap(nisMap);
   };
+
+  // Sinkronisasi otomatis PDF Buku Induk format F4 (persis seperti Preview: Buku Induk + Lampiran 1 + Lampiran 2)
+  // untuk data murid di Buku Induk yang belum memiliki PDF format F4 terbaru di Google Drive
+  useEffect(() => {
+    if (isAutoUpgradingF4Ref.current || dataIndukList.length === 0) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    const unsyncedItems = dataIndukList.filter((item) => !gasService.isBukuIndukF4PdfSynced(item));
+    if (unsyncedItems.length === 0) return;
+
+    isAutoUpgradingF4Ref.current = true;
+    (async () => {
+      try {
+        for (const item of unsyncedItems) {
+          setSavingPdfNoPend(item.noPendaftaran);
+          await gasService.saveBukuIndukPdfToDrive(item);
+        }
+      } finally {
+        setSavingPdfNoPend(null);
+        isAutoUpgradingF4Ref.current = false;
+        loadDataInduk();
+      }
+    })();
+  }, [dataIndukList.length]);
 
   // Ambil daftar seluruh siswa dengan status kelulusan "LULUS" atau rekomendasi observasi "Diterima"
   const lulusStudents = useMemo(() => {
@@ -196,9 +223,9 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
     const confirmed = await showAppConfirm({
       title: 'Salin ke Buku Induk Sekolah?',
       message: `Salin ${validSelectedToCopy.length} calon murid terpilih ke database Buku Induk Sekolah?`,
-      subMessage: 'Seluruh 67 parameter biodata murid dan orang tua akan disalin otomatis ke Buku Induk.',
+      subMessage: `Seluruh 67 parameter biodata murid akan disalin, file PDF Buku Induk otomatis disimpan ke Google Drive (${activeDriveFolderCode}/Data Induk), dan link PDF-nya tercatat di Sheet Data Induk Sekolah.`,
       variant: 'info',
-      confirmText: 'Ya, Salin Sekarang',
+      confirmText: 'Ya, Salin & Simpan PDF Drive',
       cancelText: 'Batal',
     });
     if (!confirmed) return;
@@ -212,6 +239,20 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
       title: 'Berhasil Disalin ke Buku Induk',
       message: res.message,
       variant: 'success',
+    });
+  };
+
+  // Handler Simpan/Perbarui PDF Buku Induk individual ke Google Drive
+  const handleGeneratePdfToDrive = async (item: DataIndukSiswa) => {
+    if (savingPdfNoPend) return;
+    setSavingPdfNoPend(item.noPendaftaran);
+    const res = await gasService.saveBukuIndukPdfToDrive(item);
+    setSavingPdfNoPend(null);
+    loadDataInduk();
+    showAppAlert({
+      title: res.success ? 'PDF Buku Induk Tersimpan di Drive' : 'Gagal Menyimpan PDF ke Drive',
+      message: res.message,
+      variant: res.success ? 'success' : 'warning',
     });
   };
 
@@ -317,7 +358,7 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
       "Nama Ayah", "TTL Ayah", "Agama Ayah", "Pendidikan Ayah", "Pekerjaan Ayah", "Penghasilan Ayah", "Alamat Ayah", "No HP Ayah", "Email Ayah",
       "Nama Ibu", "TTL Ibu", "Agama Ibu", "Pendidikan Ibu", "Pekerjaan Ibu", "Penghasilan Ibu", "Alamat Ibu", "No HP Ibu", "Email Ibu",
       "Nama Wali", "TTL Wali", "Agama Wali", "Pendidikan Wali", "Pekerjaan Wali", "Penghasilan Wali", "Alamat Wali", "No HP Wali", "Hubungan Wali",
-      "Status Kelulusan", "Tahun Pelajaran", "Tanggal Diterima", "Catatan Khusus"
+      "Status Kelulusan", "Tahun Pelajaran", "Tanggal Diterima", "Catatan Khusus", "Link PDF Buku Induk"
     ];
 
     const escapeCsv = (val: any) => {
@@ -394,7 +435,8 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
       item.statusKelulusan,
       item.tahunPelajaran,
       item.tanggalDiterima,
-      item.catatanKhusus
+      item.catatanKhusus,
+      item.linkPdfBukuInduk || ''
     ].map(escapeCsv).join(','));
 
     const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows].join('\r\n');
@@ -680,16 +722,16 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
           <table className="w-full text-xs text-left text-slate-700">
             <thead className="bg-slate-100 text-slate-800 font-bold uppercase text-[10px] tracking-wider border-b border-slate-200">
               <tr>
-                <th className="py-3 px-3 text-center">No</th>
-                <th className="py-3 px-3 min-w-[170px]">Nomor Induk Murid (NIS)</th>
-                <th className="py-3 px-3">No. Pendaftaran</th>
-                <th className="py-3 px-3 min-w-[180px]">Nama Lengkap</th>
+                <th className="py-3 px-2.5 text-center w-10">No</th>
+                <th className="py-3 px-3 min-w-[156px]">Nomor Induk Murid (NIS)</th>
+                <th className="py-3 px-3 whitespace-nowrap">No. Pendaftaran</th>
+                <th className="py-3 px-3 min-w-[165px]">Nama Lengkap</th>
                 <th className="py-3 px-2 text-center">L/P</th>
-                <th className="py-3 px-3">NISN / NIK</th>
-                <th className="py-3 px-3 min-w-[150px]">Asal Sekolah</th>
-                <th className="py-3 px-3 min-w-[160px]">Nama Orang Tua</th>
-                <th className="py-3 px-3 min-w-[140px]">No HP</th>
-                <th className="py-3 px-3 text-center">Aksi &amp; Unduh PDF</th>
+                <th className="py-3 px-3 whitespace-nowrap">NISN / NIK</th>
+                <th className="py-3 px-3 min-w-[130px]">Asal Sekolah</th>
+                <th className="py-3 px-3 min-w-[150px]">Nama Orang Tua</th>
+                <th className="py-3 px-3 whitespace-nowrap">No HP</th>
+                <th className="py-3 px-3 text-center min-w-[244px]">Aksi &amp; Unduh PDF</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -708,7 +750,7 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
 
                   return (
                     <tr key={`induk-row-${item.noPendaftaran}-${item.noUrut || idx}`} className="hover:bg-slate-50/80 transition">
-                      <td className="py-3 px-3 text-center font-bold text-slate-500">
+                      <td className="py-3 px-2.5 text-center font-bold text-slate-500">
                         {item.noUrut || idx + 1}
                       </td>
 
@@ -726,7 +768,7 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
                               if (e.key === 'Enter') handleSaveNis(item.noPendaftaran);
                             }}
                             placeholder="Ketik NIS..."
-                            className={`w-28 font-mono text-xs font-bold px-2.5 py-1.5 rounded-lg border focus:outline-none focus:ring-2 focus:ring-emerald-500 transition ${
+                            className={`w-24 font-mono text-xs font-bold px-2.5 py-1.5 rounded-lg border focus:outline-none focus:ring-2 focus:ring-emerald-500 transition ${
                               isSavedNotify 
                                 ? 'bg-emerald-50 border-emerald-500 text-emerald-900' 
                                 : item.nis 
@@ -738,7 +780,7 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
                             onClick={() => handleSaveNis(item.noPendaftaran)}
                             disabled={saving}
                             title="Simpan Nomor Induk Siswa"
-                            className={`p-1.5 rounded-lg text-xs font-bold flex items-center justify-center transition cursor-pointer ${
+                            className={`p-1.5 rounded-lg text-xs font-bold flex items-center justify-center transition cursor-pointer shrink-0 ${
                               isSavedNotify
                                 ? 'bg-emerald-600 text-white'
                                 : 'bg-slate-200 hover:bg-emerald-600 hover:text-white text-slate-700'
@@ -749,7 +791,7 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
                         </div>
                       </td>
 
-                      <td className="py-3 px-3 font-mono font-semibold text-slate-600">
+                      <td className="py-3 px-3 font-mono font-semibold text-slate-600 whitespace-nowrap">
                         {item.noPendaftaran}
                       </td>
 
@@ -768,7 +810,7 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
                         </span>
                       </td>
 
-                      <td className="py-3 px-3 font-mono text-[11px]">
+                      <td className="py-3 px-3 font-mono text-[11px] whitespace-nowrap">
                         <div>NISN: {item.nisn || '-'}</div>
                         <div className="text-slate-400">NIK: {item.nik || '-'}</div>
                       </td>
@@ -782,36 +824,82 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
                         <div className="text-slate-500">Ibu: {item.namaIbu || '-'}</div>
                       </td>
 
-                      <td className="py-3 px-3 font-mono text-[11px] text-slate-600">
+                      <td className="py-3 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">
                         {item.nomorHandphone || item.noHpAyah || item.noHpIbu || '-'}
                       </td>
 
-                      {/* AKSI CETAK & HAPUS */}
-                      <td className="py-3 px-3 text-center">
-                        <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            onClick={() => setSelectedPrintItem(item)}
-                            title="Buka & Unduh Lembar Buku Induk Murid (PDF)"
-                            className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold flex items-center gap-1 shadow-xs transition cursor-pointer whitespace-nowrap"
-                          >
-                            <Download className="w-3.5 h-3.5 shrink-0" />
-                            <span>Buku Induk</span>
-                          </button>
-                          <button
-                            onClick={() => setSelectedCoverRaporItem(item)}
-                            title="Buka & Unduh PDF Cover Rapor Siswa (3 Halaman: Cover Rapor, Petunjuk Penggunaan, Biodata Murid)"
-                            className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center gap-1 shadow-xs transition cursor-pointer whitespace-nowrap"
-                          >
-                            <FileText className="w-3.5 h-3.5 shrink-0" />
-                            <span>Cover Rapor</span>
-                          </button>
-                          <button
-                            onClick={() => handleDeleteFromDataInduk(item.noPendaftaran, item.namaLengkap)}
-                            title="Hapus dari Data Induk"
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                      {/* AKSI CETAK, PDF DRIVE & HAPUS (TERSTRUKTUR & SIMETRIS) */}
+                      <td className="py-2.5 px-3">
+                        <div className="w-[224px] mx-auto space-y-1.5">
+                          {/* Baris 1: Unduhan Dokumen Resmi (2 kolom simetris) */}
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedPrintItem(item)}
+                              title="Buka & Unduh Lembar Buku Induk Murid (PDF F4)"
+                              className="h-8 px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 active:scale-[0.98] text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 shadow-2xs transition cursor-pointer whitespace-nowrap"
+                            >
+                              <Download className="w-3.5 h-3.5 shrink-0" />
+                              <span>Buku Induk</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedCoverRaporItem(item)}
+                              title="Buka & Unduh PDF Cover Rapor Siswa (3 Halaman)"
+                              className="h-8 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 shadow-2xs transition cursor-pointer whitespace-nowrap"
+                            >
+                              <FileText className="w-3.5 h-3.5 shrink-0" />
+                              <span>Cover Rapor</span>
+                            </button>
+                          </div>
+
+                          {/* Baris 2: Arsip Google Drive + Hapus Data */}
+                          <div className="flex items-center gap-1.5">
+                            {item.linkPdfBukuInduk && item.linkPdfBukuInduk.includes('drive.google.com') ? (
+                              <div className="flex-1 inline-flex items-stretch h-7 rounded-lg border border-sky-200 bg-sky-50/70 overflow-hidden shadow-2xs">
+                                <a
+                                  href={item.linkPdfBukuInduk}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title={`Buka PDF Buku Induk (Kertas F4 + Lampiran 1 & 2) di Google Drive (${activeDriveFolderCode}/Data Induk)`}
+                                  className="flex-1 px-2.5 text-sky-800 hover:bg-sky-100/80 text-[11px] font-semibold flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                                >
+                                  <ExternalLink className="w-3 h-3 shrink-0" />
+                                  <span>PDF Drive</span>
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => handleGeneratePdfToDrive(item)}
+                                  disabled={savingPdfNoPend === item.noPendaftaran}
+                                  title={`Perbarui PDF Buku Induk di Google Drive (${activeDriveFolderCode}/Data Induk)`}
+                                  className="px-2.5 border-l border-sky-200 text-sky-700 hover:bg-sky-100/80 flex items-center justify-center transition cursor-pointer disabled:opacity-50"
+                                >
+                                  <RefreshCw className={`w-3 h-3 shrink-0 ${savingPdfNoPend === item.noPendaftaran ? 'animate-spin' : ''}`} />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleGeneratePdfToDrive(item)}
+                                disabled={savingPdfNoPend === item.noPendaftaran}
+                                title={`Simpan PDF Buku Induk (Kertas F4 + Lampiran 1 & 2) ke Google Drive (${activeDriveFolderCode}/Data Induk)`}
+                                className="flex-1 h-7 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[11px] font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap disabled:opacity-50"
+                              >
+                                <RefreshCw className={`w-3 h-3 shrink-0 ${savingPdfNoPend === item.noPendaftaran ? 'animate-spin' : ''}`} />
+                                <span>{savingPdfNoPend === item.noPendaftaran ? 'Menyimpan...' : 'Simpan Drive'}</span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteFromDataInduk(item.noPendaftaran, item.namaLengkap)}
+                              title="Hapus dari Data Induk"
+                              aria-label={`Hapus ${item.namaLengkap} dari Data Induk`}
+                              className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 flex items-center justify-center transition cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </td>
                     </tr>

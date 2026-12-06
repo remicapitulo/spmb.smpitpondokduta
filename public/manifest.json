@@ -10,6 +10,35 @@
   "theme_color": "#047857",
   "background_color": "#ffffff",
   "categories": ["education", "productivity"],
+  "launch_handler": {
+    "client_mode": ["focus-existing", "auto"]
+  },
+  "handle_links": "preferred",
+  "protocol_handlers": [
+    {
+      "protocol": "web+spmbpd",
+      "url": "/?tab=dashboard-siswa&subtab=wawancara-siswa&fromPwa=%s"
+    }
+  ],
+  "prefer_related_applications": false,
+  "related_applications": [
+    {
+      "platform": "webapp",
+      "url": "https://spmb.smpitpondokduta.sch.id/manifest.webmanifest"
+    },
+    {
+      "platform": "webapp",
+      "url": "https://spmb.smpitpondokduta.sch.id/manifest.json?v=6"
+    },
+    {
+      "platform": "webapp",
+      "url": "https://spmb.smpitpondokduta.sch.id/manifest.json?v=5"
+    },
+    {
+      "platform": "webapp",
+      "url": "https://spmb.smpitpondokduta.sch.id/manifest.json"
+    }
+  ],
   "icons": [
     {
       "src": "/pwa-192x192.png?v=4",

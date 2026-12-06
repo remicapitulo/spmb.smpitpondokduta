@@ -19,16 +19,28 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=4" />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png?v=4" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg?v=4" />
-    <link rel="manifest" href="/manifest.json?v=5" />
+    <link rel="manifest" href="/manifest.json?v=6" />
     <script>
       window.__pwaDeferredPrompt = null;
+      try {
+        var isStandaloneInit =
+          window.matchMedia('(display-mode: standalone)').matches ||
+          window.matchMedia('(display-mode: fullscreen)').matches ||
+          window.navigator.standalone === true ||
+          document.referrer.indexOf('android-app://') === 0;
+        if (isStandaloneInit) {
+          localStorage.setItem('spmb_pwa_installed_on_device', '1');
+        }
+      } catch (e) {}
       window.addEventListener('beforeinstallprompt', function(e) {
         e.preventDefault();
         window.__pwaDeferredPrompt = e;
+        try { localStorage.removeItem('spmb_pwa_installed_on_device'); } catch (err) {}
         window.dispatchEvent(new CustomEvent('pwa-install-available'));
       });
       window.addEventListener('appinstalled', function() {
         window.__pwaDeferredPrompt = null;
+        try { localStorage.setItem('spmb_pwa_installed_on_device', '1'); } catch (err) {}
         window.dispatchEvent(new CustomEvent('pwa-installed'));
       });
     </script>

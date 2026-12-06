@@ -1,10 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   getDynamicBankSoal,
   saveDynamicBankSoal,
   resetDynamicBankSoal,
-  getJadwalTesPotensi,
-  saveJadwalTesPotensi,
   JadwalTpaConfig,
   SoalTesPotensiItem,
   MapelTesPotensi,
@@ -28,6 +26,9 @@ import {
   CalendarClock,
   Play,
   X,
+  RefreshCw,
+  Database,
+  UserCheck,
 } from 'lucide-react';
 
 interface StudentListItem {
@@ -54,10 +55,47 @@ function formatDurationMs(ms: number): string {
 }
 
 function toLocalDateTimeInputValue(date: Date): string {
+  if (isNaN(date.getTime())) return '';
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
     date.getHours()
   )}:${pad(date.getMinutes())}`;
+}
+
+function parseToLocalInputValue(raw?: string): string {
+  if (!raw || !raw.trim()) return '';
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return raw;
+  return toLocalDateTimeInputValue(d);
+}
+
+function getDefaultLockedJadwal(): JadwalTpaConfig {
+  return {
+    aktif: false,
+    waktuBuka: '',
+    waktuTutup: '',
+  };
+}
+
+function extractJadwalFromWs(ws?: WawancaraSiswaData | null): JadwalTpaConfig {
+  if (!ws) return getDefaultLockedJadwal();
+  return {
+    aktif: Boolean(ws.jadwalTpaAktif),
+    waktuBuka: parseToLocalInputValue(ws.jadwalTpaWaktuBuka),
+    waktuTutup: parseToLocalInputValue(ws.jadwalTpaWaktuTutup),
+    updatedAt: ws.jadwalTpaUpdatedAt,
+  };
+}
+
+function evaluateStudentScheduleState(ws: WawancaraSiswaData | null | undefined, nowMs: number) {
+  const aktif = Boolean(ws?.jadwalTpaAktif);
+  const openMs = ws?.jadwalTpaWaktuBuka ? new Date(ws.jadwalTpaWaktuBuka).getTime() : 0;
+  const closeMs = ws?.jadwalTpaWaktuTutup ? new Date(ws.jadwalTpaWaktuTutup).getTime() : 0;
+  const hasValid = aktif && openMs > 0 && !isNaN(openMs) && closeMs > 0 && !isNaN(closeMs) && closeMs > openMs;
+  if (!hasValid) return 'LOCKED_DEFAULT' as const;
+  if (nowMs < openMs) return 'BEFORE' as const;
+  if (nowMs > closeMs) return 'CLOSED' as const;
+  return 'OPEN' as const;
 }
 
 export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProps> = ({
@@ -68,21 +106,30 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
 }) => {
   const [subMenu, setSubMenu] = useState<'JADWAL' | 'BLOKIR' | 'EDIT_SOAL'>('JADWAL');
 
-  // 1. State Jadwal Buka & Tutup Soal TPA
-  const [jadwal, setJadwal] = useState<JadwalTpaConfig>(() => getJadwalTesPotensi());
+  // 1. State Data Wawancara / TPA seluruh siswa dari database
+  const [wsList, setWsList] = useState<WawancaraSiswaData[]>(() =>
+    gasService.getAllWawancaraSiswa()
+  );
+
+  // 2. State Jadwal Buka & Tutup Soal TPA KHUSUS untuk murid yang sedang dipilih
+  const [jadwal, setJadwal] = useState<JadwalTpaConfig>(() => {
+    if (!selectedStudentId) return getDefaultLockedJadwal();
+    const initialWs = gasService.getWawancaraSiswa(selectedStudentId);
+    return extractJadwalFromWs(initialWs);
+  });
+  const [savingJadwal, setSavingJadwal] = useState(false);
+  const [lockingStudentId, setLockingStudentId] = useState<string | null>(null);
+  const isJadwalDirtyRef = useRef(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  // 2. State Bank Soal TPA
+  // 3. State Bank Soal TPA
   const [soalList, setSoalList] = useState<SoalTesPotensiItem[]>(() => getDynamicBankSoal());
   const [filterMapel, setFilterMapel] = useState<'SEMUA' | MapelTesPotensi>('SEMUA');
   const [searchSoal, setSearchSoal] = useState('');
   const [editingSoal, setEditingSoal] = useState<SoalTesPotensiItem | null>(null);
   const [isAddingNewSoal, setIsAddingNewSoal] = useState(false);
 
-  // 3. State Sanksi / Blokir Murid
-  const [wsList, setWsList] = useState<WawancaraSiswaData[]>(() =>
-    gasService.getAllWawancaraSiswa()
-  );
+  // 4. State Sanksi / Blokir Murid
   const [searchMurid, setSearchMurid] = useState('');
   const [alasanBlokirMap, setAlasanBlokirMap] = useState<Record<string, string>>({});
   const [processingBlockId, setProcessingBlockId] = useState<string | null>(null);
@@ -92,11 +139,28 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
     return () => window.clearInterval(timer);
   }, []);
 
+  // Muat ulang jadwal KHUSUS murid terpilih setiap kali admin berpindah murid (tidak tercampur dengan murid sebelumnya)
+  useEffect(() => {
+    isJadwalDirtyRef.current = false;
+    if (!selectedStudentId) {
+      setJadwal(getDefaultLockedJadwal());
+      return;
+    }
+    const latestWs = gasService.getWawancaraSiswa(selectedStudentId);
+    setJadwal(extractJadwalFromWs(latestWs));
+  }, [selectedStudentId]);
+
   useEffect(() => {
     const refreshData = () => {
       setSoalList(getDynamicBankSoal());
-      setJadwal(getJadwalTesPotensi());
-      setWsList(gasService.getAllWawancaraSiswa());
+      const latestAll = gasService.getAllWawancaraSiswa();
+      setWsList(latestAll);
+      if (selectedStudentId && !isJadwalDirtyRef.current) {
+        const targetWs = latestAll.find(
+          (w) => (w.noPendaftaran || '').trim().toUpperCase() === selectedStudentId.trim().toUpperCase()
+        );
+        setJadwal(extractJadwalFromWs(targetWs));
+      }
     };
     window.addEventListener('spmb_tpa_updated', refreshData);
     window.addEventListener('spmb_db_updated', refreshData);
@@ -104,9 +168,17 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
       window.removeEventListener('spmb_tpa_updated', refreshData);
       window.removeEventListener('spmb_db_updated', refreshData);
     };
-  }, []);
+  }, [selectedStudentId]);
 
-  // Hitung status waktu real-time (Default: TERKUNCI hingga Admin mengatur & mengaktifkan jadwal waktu)
+  const activeTargetStudent = useMemo(() => {
+    if (!selectedStudentId) return null;
+    return (
+      students.find((s) => s.id.trim().toUpperCase() === selectedStudentId.trim().toUpperCase()) ||
+      null
+    );
+  }, [students, selectedStudentId]);
+
+  // Hitung status waktu real-time khusus untuk murid terpilih (Default: TERKUNCI hingga Admin mengatur & mengaktifkan jadwal waktu)
   const liveCountdownInfo = useMemo(() => {
     const openMs = jadwal.waktuBuka ? new Date(jadwal.waktuBuka).getTime() : 0;
     const closeMs = jadwal.waktuTutup ? new Date(jadwal.waktuTutup).getTime() : 0;
@@ -141,13 +213,22 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
     };
   }, [jadwal, nowMs]);
 
-  // Handler Simpan Jadwal Buka & Tutup
-  const handleSaveJadwal = () => {
+  // Handler Simpan Jadwal Buka & Tutup KHUSUS 1 Murid ke Database Google Sheets
+  const handleSaveJadwal = async () => {
+    if (!activeTargetStudent) {
+      showAppAlert({
+        title: 'Pilih Murid Terlebih Dahulu',
+        message: 'Silakan pilih nama calon murid di bagian atas halaman Observasi Murid sebelum mengatur jadwal waktu soal TPA.',
+        variant: 'warning',
+      });
+      return;
+    }
+
     if (jadwal.aktif && (!jadwal.waktuBuka || !jadwal.waktuTutup)) {
       showAppAlert({
         title: 'Waktu Buka & Tutup Wajib Diisi',
         message:
-          'Untuk membuka akses soal TPA kepada murid, silakan isi Tanggal & Jam Waktu Dibuka serta Waktu Ditutup terlebih dahulu.',
+          'Untuk membuka akses soal TPA kepada murid terpilih, silakan isi Tanggal & Jam Waktu Dibuka serta Waktu Ditutup terlebih dahulu.',
         variant: 'warning',
       });
       return;
@@ -163,53 +244,144 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
       });
       return;
     }
-    saveJadwalTesPotensi(jadwal);
-    showAppAlert({
-      title: jadwal.aktif ? 'Jadwal Ujian TPA Diaktifkan' : 'Soal TPA Dikunci Kembali',
-      message: jadwal.aktif
-        ? `Soal TPA dijadwalkan buka pada ${new Date(jadwal.waktuBuka).toLocaleString(
-            'id-ID'
-          )} dan tutup pada ${new Date(jadwal.waktuTutup).toLocaleString('id-ID')}.`
-        : 'Akses pengerjaan soal TPA kini berada pada posisi Terkunci. Murid tidak dapat mengerjakan soal hingga pengawas mengatur dan mengaktifkan kembali jadwal waktu.',
-      subMessage: jadwal.aktif
-        ? 'Hitung mundur estimasi waktu tersisa langsung tampil secara real-time di layar siswa.'
-        : 'Seluruh layar ujian murid telah dikunci.',
-      variant: jadwal.aktif ? 'success' : 'warning',
-    });
+
+    setSavingJadwal(true);
+    try {
+      const res = await gasService.setJadwalTpaSiswa({
+        noPendaftaran: activeTargetStudent.id,
+        namaLengkap: activeTargetStudent.nama,
+        aktif: jadwal.aktif,
+        waktuBuka: jadwal.waktuBuka,
+        waktuTutup: jadwal.waktuTutup,
+        diaturOleh: activePengujiName || 'Penguji Observasi Murid',
+      });
+      isJadwalDirtyRef.current = false;
+      setWsList(gasService.getAllWawancaraSiswa());
+      setJadwal(extractJadwalFromWs(res.data));
+      onRefreshObservasi?.();
+
+      showAppAlert({
+        title: jadwal.aktif
+          ? `Jadwal TPA Diaktifkan untuk ${activeTargetStudent.nama}`
+          : `Soal TPA Dikunci untuk ${activeTargetStudent.nama}`,
+        message: jadwal.aktif
+          ? `Soal TPA khusus murid ${activeTargetStudent.nama} (${activeTargetStudent.id}) dibuka pada ${new Date(
+              jadwal.waktuBuka
+            ).toLocaleString('id-ID')} s/d ${new Date(jadwal.waktuTutup).toLocaleString('id-ID')}.`
+          : `Akses soal TPA khusus murid ${activeTargetStudent.nama} (${activeTargetStudent.id}) kini dikunci.`,
+        subMessage: res.syncedCloud
+          ? 'Jadwal tersimpan di Database Google Sheets (Sheet Wawancara_Siswa) dan otomatis tersinkron ke perangkat murid tersebut tanpa mempengaruhi murid lain.'
+          : 'Jadwal tersimpan secara lokal (cek koneksi internet/GAS untuk sinkronisasi ke perangkat murid).',
+        variant: jadwal.aktif ? 'success' : 'warning',
+      });
+    } finally {
+      setSavingJadwal(false);
+    }
   };
 
-  const handleKunciSoalSekarang = () => {
-    const lockedCfg: JadwalTpaConfig = {
-      ...jadwal,
-      aktif: false,
-    };
-    setJadwal(lockedCfg);
-    saveJadwalTesPotensi(lockedCfg);
-    showAppAlert({
-      title: 'Soal TPA Dikunci',
-      message:
-        'Akses soal Tes Potensi Murid telah dikunci. Murid tidak dapat melihat maupun mengerjakan soal hingga jadwal dibuka kembali oleh pengawas.',
-      variant: 'warning',
-    });
+  const handleKunciSoalSekarang = async () => {
+    if (!activeTargetStudent) {
+      showAppAlert({
+        title: 'Pilih Murid Terlebih Dahulu',
+        message: 'Silakan pilih calon murid terlebih dahulu untuk mengunci soal TPA-nya.',
+        variant: 'warning',
+      });
+      return;
+    }
+    setSavingJadwal(true);
+    try {
+      const res = await gasService.setJadwalTpaSiswa({
+        noPendaftaran: activeTargetStudent.id,
+        namaLengkap: activeTargetStudent.nama,
+        aktif: false,
+        waktuBuka: '',
+        waktuTutup: '',
+        diaturOleh: activePengujiName || 'Penguji Observasi Murid',
+      });
+      isJadwalDirtyRef.current = false;
+      setWsList(gasService.getAllWawancaraSiswa());
+      setJadwal(extractJadwalFromWs(res.data));
+      onRefreshObservasi?.();
+
+      showAppAlert({
+        title: `Soal TPA Dikunci (${activeTargetStudent.nama})`,
+        message: `Akses soal Tes Potensi Murid khusus untuk ${activeTargetStudent.nama} (${activeTargetStudent.id}) telah dikunci dan disinkronkan ke database.`,
+        variant: 'warning',
+      });
+    } finally {
+      setSavingJadwal(false);
+    }
   };
 
-  const handleQuickPresetDuration = (minutes: number) => {
+  const handleQuickPresetDuration = async (minutes: number) => {
+    if (!activeTargetStudent) {
+      showAppAlert({
+        title: 'Pilih Murid Terlebih Dahulu',
+        message: 'Silakan pilih nama calon murid di bagian atas halaman Observasi Murid sebelum membuka durasi ujian TPA.',
+        variant: 'warning',
+      });
+      return;
+    }
+
     const start = new Date();
     const end = new Date(start.getTime() + minutes * 60 * 1000);
-    const nextCfg: JadwalTpaConfig = {
-      ...jadwal,
-      aktif: true,
-      waktuBuka: toLocalDateTimeInputValue(start),
-      waktuTutup: toLocalDateTimeInputValue(end),
-    };
-    setJadwal(nextCfg);
-    saveJadwalTesPotensi(nextCfg);
-    showAppAlert({
-      title: `Ujian TPA Dibuka (${minutes} Menit)`,
-      message: `Soal TPA telah dibuka mulai sekarang dan akan otomatis terkunci kembali dalam ${minutes} menit.`,
-      subMessage: 'Layar siswa kini menampilkan hitung mundur waktu tersisa secara langsung.',
-      variant: 'success',
-    });
+    const localBuka = toLocalDateTimeInputValue(start);
+    const localTutup = toLocalDateTimeInputValue(end);
+
+    setSavingJadwal(true);
+    try {
+      const res = await gasService.setJadwalTpaSiswa({
+        noPendaftaran: activeTargetStudent.id,
+        namaLengkap: activeTargetStudent.nama,
+        aktif: true,
+        waktuBuka: start.toISOString(),
+        waktuTutup: end.toISOString(),
+        diaturOleh: activePengujiName || 'Penguji Observasi Murid',
+      });
+      isJadwalDirtyRef.current = false;
+      setWsList(gasService.getAllWawancaraSiswa());
+      setJadwal({
+        aktif: true,
+        waktuBuka: localBuka,
+        waktuTutup: localTutup,
+        updatedAt: res.data.jadwalTpaUpdatedAt,
+      });
+      onRefreshObservasi?.();
+
+      showAppAlert({
+        title: `Ujian TPA Dibuka ${minutes} Menit — ${activeTargetStudent.nama}`,
+        message: `Soal TPA khusus murid ${activeTargetStudent.nama} (${activeTargetStudent.id}) telah dibuka sekarang dan otomatis terkunci dalam ${minutes} menit.`,
+        subMessage: res.syncedCloud
+          ? 'Pengaturan langsung tersimpan di Database Google Sheets dan otomatis membuka layar ujian murid tersebut (murid lain tetap terkunci).'
+          : 'Tersimpan di perangkat ini. Pastikan koneksi internet & URL Database aktif agar tersinkron ke perangkat murid.',
+        variant: 'success',
+      });
+    } finally {
+      setSavingJadwal(false);
+    }
+  };
+
+  const handleQuickLockOtherStudent = async (noPendaftaran: string, namaLengkap: string) => {
+    setLockingStudentId(noPendaftaran);
+    try {
+      await gasService.setJadwalTpaSiswa({
+        noPendaftaran,
+        namaLengkap,
+        aktif: false,
+        waktuBuka: '',
+        waktuTutup: '',
+        diaturOleh: activePengujiName || 'Penguji Observasi Murid',
+      });
+      const updatedAll = gasService.getAllWawancaraSiswa();
+      setWsList(updatedAll);
+      if (selectedStudentId && selectedStudentId.trim().toUpperCase() === noPendaftaran.trim().toUpperCase()) {
+        isJadwalDirtyRef.current = false;
+        setJadwal(getDefaultLockedJadwal());
+      }
+      onRefreshObservasi?.();
+    } finally {
+      setLockingStudentId(null);
+    }
   };
 
   // Handler Blokir / Buka Blokir Murid Mencontek
@@ -552,170 +724,315 @@ export const ManajemenTpaObservasiPanel: React.FC<ManajemenTpaObservasiPanelProp
       {/* ===================================================================== */}
       {subMenu === 'JADWAL' && (
         <div className="space-y-5 text-xs">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            <div className="lg:col-span-7 p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-                <div>
-                  <h4 className="text-sm font-black text-slate-900">
-                    Pengaturan Waktu Buka &amp; Tutup Soal TPA
-                  </h4>
-                  <p className="text-[11px] text-slate-500">
-                    Posisi default soal TPA adalah <strong>Terkunci</strong>. Murid hanya dapat mengerjakan soal setelah jadwal diatur dan diaktifkan.
-                  </p>
-                </div>
-                <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={jadwal.aktif}
-                    onChange={(e) => setJadwal({ ...jadwal, aktif: e.target.checked })}
-                    className="w-4 h-4 rounded text-indigo-600"
-                  />
-                  <span className="font-extrabold text-indigo-950">
-                    {jadwal.aktif ? 'Jadwal Ujian Aktif (Dibuka)' : 'Aktifkan & Buka Jadwal Waktu'}
-                  </span>
-                </label>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Waktu Soal Dibuka (Mulai Ujian):
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={jadwal.waktuBuka}
-                    onChange={(e) => setJadwal({ ...jadwal, waktuBuka: e.target.value, aktif: true })}
-                    className="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Waktu Soal Ditutup (Batas Akhir):
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={jadwal.waktuTutup}
-                    onChange={(e) => setJadwal({ ...jadwal, waktuTutup: e.target.value, aktif: true })}
-                    className="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800"
-                  />
-                </div>
-              </div>
-
-              {/* Tombol Preset Durasi Cepat & Kunci Kembali */}
-              <div className="space-y-1.5 pt-1">
-                <span className="block text-[11px] font-bold text-slate-500">
-                  Atau Buka Ujian Sekarang dengan Durasi Cepat:
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleQuickPresetDuration(60)}
-                    className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Play className="w-3 h-3" />
-                    Buka Sekarang (60 Menit)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickPresetDuration(90)}
-                    className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Play className="w-3 h-3" />
-                    Buka Sekarang (90 Menit)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickPresetDuration(120)}
-                    className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Play className="w-3 h-3" />
-                    Buka Sekarang (120 Menit)
-                  </button>
-                </div>
-              </div>
-
-              <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={handleKunciSoalSekarang}
-                  className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Kunci Soal TPA Sekarang</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleSaveJadwal}
-                  className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs inline-flex items-center gap-2 shadow-sm cursor-pointer"
-                >
-                  <Save className="w-4 h-4" />
-                  <span>Simpan Jadwal Buka &amp; Tutup Soal</span>
-                </button>
+          {!activeTargetStudent ? (
+            <div className="p-5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 flex items-center gap-3">
+              <UserCheck className="w-5 h-5 shrink-0 text-amber-700" />
+              <div>
+                <div className="font-black text-sm">Pilih Calon Murid Terlebih Dahulu</div>
+                <p className="text-xs mt-0.5 text-amber-800">
+                  Pengaturan waktu buka &amp; tutup soal TPA kini berlaku <strong>khusus per murid</strong> dan tersimpan di database agar tidak saling tercampur dengan murid lain. Silakan pilih murid pada daftar di bagian atas halaman ini.
+                </p>
               </div>
             </div>
-
-            {/* Pratinjau Hitung Mundur yang Tampil di Layar Siswa */}
-            <div className="lg:col-span-5 p-5 rounded-2xl bg-gradient-to-br from-slate-900 via-indigo-950 to-emerald-950 text-white space-y-4">
-              <div className="flex items-center justify-between gap-2 text-emerald-300 text-[11px] font-black uppercase tracking-wider">
-                <div className="flex items-center gap-2">
-                  <CalendarClock className="w-4 h-4" />
-                  <span>Pratinjau Tampilan Waktu di Layar Siswa</span>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <div className="lg:col-span-7 p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 pb-3">
+                  <div className="space-y-1">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 text-[10px] font-black uppercase">
+                      <Database className="w-3 h-3" />
+                      <span>Khusus Murid: {activeTargetStudent.nama} ({activeTargetStudent.id})</span>
+                    </div>
+                    <h4 className="text-sm font-black text-slate-900">
+                      Pengaturan Waktu Buka &amp; Tutup Soal TPA (Per Murid)
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Posisi default setiap murid adalah <strong>Terkunci</strong>. Jadwal ini tersimpan di database Google Sheets khusus untuk <strong>{activeTargetStudent.nama}</strong> dan tidak mengubah jadwal murid lainnya.
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none pt-1">
+                    <input
+                      type="checkbox"
+                      checked={jadwal.aktif}
+                      onChange={(e) => {
+                        isJadwalDirtyRef.current = true;
+                        setJadwal({ ...jadwal, aktif: e.target.checked });
+                      }}
+                      className="w-4 h-4 rounded text-indigo-600"
+                    />
+                    <span className="font-extrabold text-indigo-950">
+                      {jadwal.aktif ? 'Jadwal Ujian Aktif (Dibuka)' : 'Aktifkan & Buka Jadwal Waktu'}
+                    </span>
+                  </label>
                 </div>
-                {liveCountdownInfo.status === 'OPEN' ? (
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px]">
-                    TERBUKA
-                  </span>
-                ) : (
-                  <span className="px-2 py-0.5 rounded bg-rose-500/25 border border-rose-400/40 text-rose-200 text-[10px] inline-flex items-center gap-1">
-                    <Lock className="w-2.5 h-2.5" />
-                    TERKUNCI
-                  </span>
-                )}
-              </div>
 
-              <div className="p-4 rounded-2xl bg-black/30 border border-white/15 space-y-1">
-                <div className="text-[11px] text-slate-300">{liveCountdownInfo.label}</div>
-                <div className="text-xl sm:text-2xl font-black font-mono tracking-wider text-white tabular-nums">
-                  {liveCountdownInfo.status === 'OPEN' || liveCountdownInfo.status === 'BEFORE'
-                    ? formatDurationMs(liveCountdownInfo.ms)
-                    : liveCountdownInfo.status === 'CLOSED'
-                    ? 'WAKTU UJIAN BERAKHIR (TERKUNCI)'
-                    : 'SOAL TERKUNCI (BELUM DIJADWALKAN)'}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Waktu Soal Dibuka (Mulai Ujian):
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={jadwal.waktuBuka}
+                      onChange={(e) => {
+                        isJadwalDirtyRef.current = true;
+                        setJadwal({ ...jadwal, waktuBuka: e.target.value, aktif: true });
+                      }}
+                      className="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Waktu Soal Ditutup (Batas Akhir):
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={jadwal.waktuTutup}
+                      onChange={(e) => {
+                        isJadwalDirtyRef.current = true;
+                        setJadwal({ ...jadwal, waktuTutup: e.target.value, aktif: true });
+                      }}
+                      className="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <div className="space-y-1.5 text-[11px] text-slate-300">
-                <div className="flex justify-between">
-                  <span>Status Akses Murid:</span>
-                  <strong
-                    className={
-                      liveCountdownInfo.status === 'OPEN' ? 'text-emerald-300' : 'text-rose-300'
-                    }
+                {/* Tombol Preset Durasi Cepat & Kunci Kembali */}
+                <div className="space-y-1.5 pt-1">
+                  <span className="block text-[11px] font-bold text-slate-500">
+                    Atau Buka Ujian Sekarang untuk {activeTargetStudent.nama} dengan Durasi Cepat:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingJadwal}
+                      onClick={() => handleQuickPresetDuration(60)}
+                      className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-800 border border-indigo-200 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Play className="w-3 h-3" />
+                      Buka Sekarang (60 Menit)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingJadwal}
+                      onClick={() => handleQuickPresetDuration(90)}
+                      className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-800 border border-indigo-200 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Play className="w-3 h-3" />
+                      Buka Sekarang (90 Menit)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingJadwal}
+                      onClick={() => handleQuickPresetDuration(120)}
+                      className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-800 border border-indigo-200 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Play className="w-3 h-3" />
+                      Buka Sekarang (120 Menit)
+                    </button>
+                  </div>
+                </div>
+
+                <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={savingJadwal}
+                    onClick={handleKunciSoalSekarang}
+                    className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-800 border border-rose-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    {liveCountdownInfo.status === 'OPEN'
-                      ? 'Dapat Mengerjakan Soal'
-                      : 'Terkunci (Tidak Dapat Mengerjakan)'}
-                  </strong>
-                </div>
-                <div className="flex justify-between">
-                  <span>Waktu Dibuka:</span>
-                  <strong className="text-white">
-                    {jadwal.aktif && jadwal.waktuBuka
-                      ? new Date(jadwal.waktuBuka).toLocaleString('id-ID')
-                      : 'Belum diatur (Terkunci)'}
-                  </strong>
-                </div>
-                <div className="flex justify-between">
-                  <span>Waktu Ditutup:</span>
-                  <strong className="text-white">
-                    {jadwal.aktif && jadwal.waktuTutup
-                      ? new Date(jadwal.waktuTutup).toLocaleString('id-ID')
-                      : 'Belum diatur (Terkunci)'}
-                  </strong>
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Kunci Soal Murid Ini</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={savingJadwal}
+                    onClick={handleSaveJadwal}
+                    className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-black text-xs inline-flex items-center gap-2 shadow-sm cursor-pointer"
+                  >
+                    {savingJadwal ? (
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Save className="w-4 h-4" />
+                    )}
+                    <span>
+                      {savingJadwal ? 'Menyimpan ke Database...' : 'Simpan Jadwal ke Database'}
+                    </span>
+                  </button>
                 </div>
               </div>
+
+              {/* Pratinjau Hitung Mundur yang Tampil di Layar Siswa Terpilih */}
+              <div className="lg:col-span-5 p-5 rounded-2xl bg-gradient-to-br from-slate-900 via-indigo-950 to-emerald-950 text-white space-y-4">
+                <div className="flex items-center justify-between gap-2 text-emerald-300 text-[11px] font-black uppercase tracking-wider">
+                  <div className="flex items-center gap-2">
+                    <CalendarClock className="w-4 h-4" />
+                    <span>Pratinjau Layar: {activeTargetStudent.nama}</span>
+                  </div>
+                  {liveCountdownInfo.status === 'OPEN' ? (
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px]">
+                      TERBUKA
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded bg-rose-500/25 border border-rose-400/40 text-rose-200 text-[10px] inline-flex items-center gap-1">
+                      <Lock className="w-2.5 h-2.5" />
+                      TERKUNCI
+                    </span>
+                  )}
+                </div>
+
+                <div className="p-4 rounded-2xl bg-black/30 border border-white/15 space-y-1">
+                  <div className="text-[11px] text-slate-300">{liveCountdownInfo.label}</div>
+                  <div className="text-xl sm:text-2xl font-black font-mono tracking-wider text-white tabular-nums">
+                    {liveCountdownInfo.status === 'OPEN' || liveCountdownInfo.status === 'BEFORE'
+                      ? formatDurationMs(liveCountdownInfo.ms)
+                      : liveCountdownInfo.status === 'CLOSED'
+                      ? 'WAKTU UJIAN BERAKHIR (TERKUNCI)'
+                      : 'SOAL TERKUNCI (BELUM DIJADWALKAN)'}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 text-[11px] text-slate-300">
+                  <div className="flex justify-between">
+                    <span>Murid Terpilih:</span>
+                    <strong className="text-white">{activeTargetStudent.id}</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Status Akses Murid:</span>
+                    <strong
+                      className={
+                        liveCountdownInfo.status === 'OPEN' ? 'text-emerald-300' : 'text-rose-300'
+                      }
+                    >
+                      {liveCountdownInfo.status === 'OPEN'
+                        ? 'Dapat Mengerjakan Soal'
+                        : 'Terkunci (Tidak Dapat Mengerjakan)'}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Waktu Dibuka:</span>
+                    <strong className="text-white">
+                      {jadwal.aktif && jadwal.waktuBuka
+                        ? new Date(jadwal.waktuBuka).toLocaleString('id-ID')
+                        : 'Belum diatur (Terkunci)'}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Waktu Ditutup:</span>
+                    <strong className="text-white">
+                      {jadwal.aktif && jadwal.waktuTutup
+                        ? new Date(jadwal.waktuTutup).toLocaleString('id-ID')
+                        : 'Belum diatur (Terkunci)'}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Ringkasan Jadwal TPA Per Murid di Database */}
+          <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-black text-slate-800">
+                  Ringkasan Status Jadwal TPA Per Murid (Database Terpisah per Murid)
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Setiap murid memiliki jadwal buka/tutup masing-masing yang tersimpan di Sheet Wawancara_Siswa.
+                </div>
+              </div>
+              <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-lg">
+                {
+                  studentMonitoringRows.filter(
+                    (r) => evaluateStudentScheduleState(r.ws, nowMs) === 'OPEN'
+                  ).length
+                }{' '}
+                Murid Sedang Terbuka
+              </span>
+            </div>
+            <div className="overflow-x-auto max-h-60 overflow-y-auto">
+              <table className="w-full text-left border-collapse text-[11px]">
+                <thead className="sticky top-0 bg-slate-100 text-slate-700 font-black uppercase">
+                  <tr>
+                    <th className="px-3 py-2 border-b border-slate-200">Calon Murid</th>
+                    <th className="px-3 py-2 border-b border-slate-200">Status Jadwal TPA</th>
+                    <th className="px-3 py-2 border-b border-slate-200">Waktu Buka – Tutup</th>
+                    <th className="px-3 py-2 border-b border-slate-200 text-right">Aksi Cepat</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {studentMonitoringRows.map((row) => {
+                    const stState = evaluateStudentScheduleState(row.ws, nowMs);
+                    const isSelectedRow =
+                      selectedStudentId &&
+                      row.id.trim().toUpperCase() === selectedStudentId.trim().toUpperCase();
+                    return (
+                      <tr
+                        key={row.id}
+                        className={isSelectedRow ? 'bg-indigo-50/70' : 'hover:bg-slate-50'}
+                      >
+                        <td className="px-3 py-2">
+                          <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                            <span>{row.nama}</span>
+                            {isSelectedRow && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-black">
+                                DIPILIH
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-500">{row.id}</div>
+                        </td>
+                        <td className="px-3 py-2">
+                          {stState === 'OPEN' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-black text-[10px]">
+                              <Unlock className="w-3 h-3" />
+                              TERBUKA
+                            </span>
+                          ) : stState === 'BEFORE' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-black text-[10px]">
+                              <Clock className="w-3 h-3" />
+                              MENUNGGU BUKA
+                            </span>
+                          ) : stState === 'CLOSED' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-black text-[10px]">
+                              <Lock className="w-3 h-3" />
+                              WAKTU HABIS
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold text-[10px]">
+                              <Lock className="w-3 h-3" />
+                              TERKUNCI
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-slate-600">
+                          {row.ws?.jadwalTpaAktif && row.ws?.jadwalTpaWaktuBuka && row.ws?.jadwalTpaWaktuTutup
+                            ? `${new Date(row.ws.jadwalTpaWaktuBuka).toLocaleString('id-ID')} — ${new Date(
+                                row.ws.jadwalTpaWaktuTutup
+                              ).toLocaleString('id-ID')}`
+                            : 'Belum diatur (Default Terkunci)'}
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          {row.ws?.jadwalTpaAktif ? (
+                            <button
+                              type="button"
+                              disabled={lockingStudentId === row.id}
+                              onClick={() => handleQuickLockOtherStudent(row.id, row.nama)}
+                              className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[10px] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Lock className="w-3 h-3" />
+                              <span>{lockingStudentId === row.id ? 'Mengunci...' : 'Kunci'}</span>
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-slate-400">Terkunci</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

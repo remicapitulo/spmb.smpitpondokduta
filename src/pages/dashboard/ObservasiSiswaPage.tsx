@@ -3,10 +3,7 @@ import { gasService, formatDateTimeWib } from '../../services/gasService';
 import { ObservasiSiswaData, PembiayaanCategory } from '../../types';
 import { DAFTAR_PEWAWANCARA_LIST } from '../../services/questionsConfig';
 import { StudentSearchCombobox } from '../../components/StudentSearchCombobox';
-import {
-  HasilObservasiSiswaPrintView,
-  generateObservasiSiswaPdfBase64,
-} from './HasilObservasiSiswaPrintView';
+import { HasilObservasiSiswaPrintView } from './HasilObservasiSiswaPrintView';
 import { RincianPembiayaanModal } from './RincianPembiayaanModal';
 import { SklKelulusanPrintModal } from './SklKelulusanPrintModal';
 import { formatRupiah } from '../../services/pembiayaanData';
@@ -418,26 +415,12 @@ export const ObservasiSiswaPage: React.FC<Props> = ({ onOpenGasConfig }) => {
     selectedStudentIdRef.current = savedId;
     setSelectedStudentId(savedId);
 
-    // Hasilkan PDF Lembar Observasi Resmi (identik dengan pratinjau/unduhan resmi) lalu unggah ke Drive & tautkan pada kolom Link PDF
-    let pdfBase64 = '';
-    let imgBase64 = '';
-    try {
-      const generatedPdf = await generateObservasiSiswaPdfBase64(dataPayload);
-      pdfBase64 = generatedPdf.pdfBase64;
-      imgBase64 = generatedPdf.imgBase64;
-    } catch (pdfErr) {
-      console.warn('Gagal menghasilkan PDF Lembar Observasi Resmi saat menyimpan:', pdfErr);
-    }
-
-    const res = await gasService.saveObservasiSiswa(dataPayload, { pdfBase64, imgBase64 });
+    const res = await gasService.saveObservasiSiswa(dataPayload);
     setSaving(false);
     setSavedSiswaResult(res.data);
     await loadStudentList(savedId);
-    const hasDirectDrivePdf = Boolean(res.pdfUrl && res.pdfUrl.includes('/file/d/'));
     setSaveSuccessMsg(
-      hasDirectDrivePdf
-        ? `Hasil observasi siswa ${currentStudent.nama} (${savedId}), rincian 4 mapel akademik, dan link PDF resmi Google Drive berhasil disimpan!`
-        : `Hasil observasi siswa ${currentStudent.nama} (${savedId}) beserta rincian 4 mapel akademik & pembiayaan berhasil disimpan!`
+      `Hasil observasi siswa ${currentStudent.nama} (${savedId}) beserta rincian 4 mapel akademik & pembiayaan berhasil disimpan!`
     );
     setTimeout(() => setSaveSuccessMsg(''), 5000);
   };

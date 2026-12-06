@@ -47,7 +47,19 @@ export default function App() {
     }
     return 'home';
   });
-  const [siswaSubTab, setSiswaSubTab] = useState<'biodata' | 'wawancara-siswa' | 'wawancara-ortu' | 'kartu'>('biodata');
+  const [siswaSubTab, setSiswaSubTab] = useState<'biodata' | 'wawancara-siswa' | 'wawancara-ortu' | 'kartu'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const sub = params.get('subtab');
+      if (sub === 'biodata' || sub === 'wawancara-siswa' || sub === 'wawancara-ortu' || sub === 'kartu') {
+        return sub;
+      }
+      if (params.get('fromPwa')) {
+        return 'wawancara-siswa';
+      }
+    }
+    return 'biodata';
+  });
   const [guruSubTeam, setGuruSubTeam] = useState<'ortu' | 'siswa' | 'data-induk' | 'whatsapp'>('ortu');
   const [isGasModalOpen, setIsGasModalOpen] = useState<boolean>(false);
   const [isPanduanModalOpen, setIsPanduanModalOpen] = useState<boolean>(false);
@@ -57,6 +69,18 @@ export default function App() {
     // Scroll to top on tab change
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [currentTab]);
+
+  useEffect(() => {
+    // Bersihkan parameter protocol handler fromPwa agar URL tetap rapi setelah PWA terbuka
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has('fromPwa')) {
+        params.delete('fromPwa');
+        const nextQuery = params.toString();
+        window.history.replaceState({}, '', window.location.pathname + (nextQuery ? `?${nextQuery}` : ''));
+      }
+    }
+  }, []);
 
   useEffect(() => {
     // Listen for browser navigation / scan URL updates
@@ -74,6 +98,10 @@ export default function App() {
         setCurrentTab(tabParam);
       } else if (params.get('no') || params.get('nisn') || params.get('noPendaftaran') || params.get('verifikasi')) {
         setCurrentTab('cek-kelulusan');
+      }
+      const subParam = params.get('subtab');
+      if (subParam === 'biodata' || subParam === 'wawancara-siswa' || subParam === 'wawancara-ortu' || subParam === 'kartu') {
+        setSiswaSubTab(subParam);
       }
     };
     window.addEventListener('popstate', handlePopState);
@@ -257,6 +285,15 @@ export default function App() {
             onLogout={handleLogout}
             activeTeam={guruSubTeam}
             onTeamChange={setGuruSubTeam}
+          />
+        )}
+
+        {((currentTab === 'dashboard-siswa' && currentUser?.role !== 'siswa' && currentUser?.role !== 'admin') ||
+          (currentTab === 'dashboard-guru' && currentUser?.role !== 'guru' && currentUser?.role !== 'admin')) && (
+          <AuthPage
+            initialMode="login"
+            onLoginSuccess={handleLoginSuccess}
+            onGoToHome={() => handleSelectTab('home')}
           />
         )}
       </main>

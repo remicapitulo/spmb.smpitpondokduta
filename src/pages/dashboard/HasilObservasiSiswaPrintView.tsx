@@ -3,8 +3,12 @@ import { createRoot } from 'react-dom/client';
 import { ObservasiSiswaData, getAcademicYear } from '../../types';
 import { gasService } from '../../services/gasService';
 import QRCode from 'qrcode';
-import { Download, X, QrCode as QrCodeIcon, Loader2, ExternalLink } from 'lucide-react';
+import { Download, X, QrCode as QrCodeIcon, Loader2, ExternalLink, Brain, ShieldAlert, BookOpenCheck, CheckCircle2 } from 'lucide-react';
 import { downloadElementAsPdf, generateElementPdfBase64 } from '../../utils/downloadPdfDocument';
+import {
+  getCachedStructuredRekomendasi,
+  parseStructuredFromCatatanText,
+} from '../../services/aiRekomendasiService';
 
 interface Props {
   data: ObservasiSiswaData;
@@ -65,6 +69,13 @@ export const ObservasiSiswaOfficialDocument: React.FC<OfficialDocProps> = ({
   const akademikItems = getAkademikBreakdownForDocument(data);
   const resolvedNisn = data.nisn || gasService.getSiswaByNo(data.noPendaftaran)?.nisn || '-';
   const resolvedSekolah = data.asalSekolah || gasService.getSiswaByNo(data.noPendaftaran)?.asalSekolah || '-';
+  const summaryCards = parseStructuredFromCatatanText(
+    data.catatanPenguji || '',
+    getCachedStructuredRekomendasi(data.noPendaftaran || data.siswaId)
+  );
+  const isInklusiIndicated = Boolean(
+    summaryCards && summaryCards.statusInklusi.toLowerCase().includes('indikasi inklusi')
+  );
 
   return (
     <div
@@ -224,8 +235,71 @@ export const ObservasiSiswaOfficialDocument: React.FC<OfficialDocProps> = ({
       </table>
 
       {/* Catatan Rekomendasi */}
-      <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
+      <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
         <span className="font-bold text-slate-900 block">Catatan Rekomendasi (HRD Pendidikan · Psikolog Pendidikan · Pakar Akademisi):</span>
+
+        {summaryCards && (
+          <div
+            data-pdf-keep-together="true"
+            className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 break-inside-avoid"
+          >
+            <div className="rounded-xl bg-indigo-50 border border-indigo-200 p-2.5 space-y-0.5">
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-indigo-800">
+                <Brain className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <span>Estimasi Pencapaian IQ</span>
+              </div>
+              <div className="text-xs font-extrabold text-slate-900 tabular-nums">
+                {summaryCards.estimasiIqRentang}
+              </div>
+              <div className="text-[10px] text-slate-600 leading-snug">
+                {summaryCards.estimasiIqKategori}
+              </div>
+            </div>
+
+            <div
+              className={`rounded-xl border p-2.5 space-y-0.5 ${
+                isInklusiIndicated
+                  ? 'bg-amber-50 border-amber-300'
+                  : 'bg-sky-50 border-sky-200'
+              }`}
+            >
+              <div
+                className={`flex items-center gap-1.5 text-[10px] font-semibold ${
+                  isInklusiIndicated ? 'text-amber-800' : 'text-sky-800'
+                }`}
+              >
+                {isInklusiIndicated ? (
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                )}
+                <span>Skrining Inklusi</span>
+              </div>
+              <div className="text-xs font-extrabold text-slate-900">
+                {summaryCards.statusInklusi}
+              </div>
+              <div className="text-[10px] text-slate-600 leading-snug">
+                {summaryCards.levelInklusi}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 space-y-0.5">
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-emerald-800">
+                <BookOpenCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>Gaya &amp; Cara Belajar</span>
+              </div>
+              <div className="text-xs font-extrabold text-slate-900">
+                {summaryCards.gayaBelajarUtama}
+              </div>
+              <div className="text-[10px] text-slate-600 leading-snug">
+                {summaryCards.rekomendasiPenempatan.length > 95
+                  ? `${summaryCards.rekomendasiPenempatan.slice(0, 95).trim()}...`
+                  : summaryCards.rekomendasiPenempatan}
+              </div>
+            </div>
+          </div>
+        )}
+
         <p className="text-slate-700 whitespace-pre-line leading-relaxed">{data.catatanPenguji || '-'}</p>
       </div>
 
@@ -315,7 +389,7 @@ export async function generateObservasiSiswaPdfBase64(
   let qrCodeUrl = '';
   try {
     qrCodeUrl = await QRCode.toDataURL(verifyUrl, {
-      width: 320,
+      width: 512,
       margin: 1,
       color: { dark: '#000000', light: '#ffffff' },
       errorCorrectionLevel: 'M',
@@ -391,7 +465,7 @@ export const HasilObservasiSiswaPrintView: React.FC<Props> = ({ data, onClose })
       const verifyUrl = `${hostOrigin}/?tab=cek-kelulusan&no=${encodeURIComponent(data.noPendaftaran)}&obs=verified`;
 
       QRCode.toDataURL(verifyUrl, {
-        width: 320,
+        width: 512,
         margin: 1,
         color: { dark: '#000000', light: '#ffffff' },
         errorCorrectionLevel: 'M'

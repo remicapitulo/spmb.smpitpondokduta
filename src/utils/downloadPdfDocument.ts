@@ -38,7 +38,8 @@ function sliceCanvasToFullWidthPages(
   printableHeight: number,
   margin: number,
   scale: number,
-  jpegQuality: number
+  jpegQuality: number,
+  imageFormat: 'png' | 'jpeg' = 'png'
 ): RenderedPdfPageSlice[] {
   const results: RenderedPdfPageSlice[] = [];
   const pxPerMm = canvas.width / printableWidth;
@@ -89,6 +90,8 @@ function sliceCanvasToFullWidthPages(
     sliceCanvas.height = currentSliceHeightPx;
     const sliceCtx = sliceCanvas.getContext('2d');
     if (sliceCtx) {
+      sliceCtx.imageSmoothingEnabled = true;
+      sliceCtx.imageSmoothingQuality = 'high';
       sliceCtx.fillStyle = '#ffffff';
       sliceCtx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
       sliceCtx.drawImage(
@@ -103,7 +106,9 @@ function sliceCanvasToFullWidthPages(
         currentSliceHeightPx
       );
       results.push({
-        imgData: sliceCanvas.toDataURL('image/jpeg', jpegQuality),
+        imgData: imageFormat === 'png'
+          ? sliceCanvas.toDataURL('image/png')
+          : sliceCanvas.toDataURL('image/jpeg', jpegQuality),
         offsetX: margin,
         offsetY: margin,
         renderW: printableWidth,
@@ -113,6 +118,14 @@ function sliceCanvasToFullWidthPages(
   }
 
   return results;
+}
+
+function resolveSafeCanvasScale(targetScale: number, elHeight: number, elWidth = 794): number {
+  const safeHeightScale = elHeight > 0 ? Math.floor((14500 / elHeight) * 10) / 10 : targetScale;
+  const maxAreaScale = elHeight > 0 && elWidth > 0
+    ? Math.floor((Math.sqrt(180_000_000 / (elHeight * elWidth))) * 10) / 10
+    : targetScale;
+  return Math.max(2.2, Math.min(targetScale, safeHeightScale, maxAreaScale));
 }
 
 /**
@@ -127,9 +140,10 @@ async function buildPdfAndCanvasFromElement({
   hideFooter = false,
   margin = 10,
   format = 'f4',
-  scale = 3,
-  jpegQuality = 0.96
-}: DownloadPdfOptions & { scale?: number; jpegQuality?: number }): Promise<{
+  scale = 3.5,
+  jpegQuality = 0.98,
+  imageFormat = 'png'
+}: DownloadPdfOptions & { scale?: number; jpegQuality?: number; imageFormat?: 'png' | 'jpeg' }): Promise<{
   pdf: jsPDF;
   primaryCanvas: HTMLCanvasElement;
   cleanFileName: string;
@@ -172,7 +186,8 @@ async function buildPdfAndCanvasFromElement({
   const pdf = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
-    format: pageFormat
+    format: pageFormat,
+    compress: true
   });
 
   if (pdfTitle) {
@@ -201,6 +216,8 @@ async function buildPdfAndCanvasFromElement({
   const structuredPages = Array.from(element.querySelectorAll<HTMLElement>('.a4-page-slice'));
   let primaryCanvas: HTMLCanvasElement | null = null;
 
+  const pdfImageType = imageFormat === 'png' ? 'PNG' : 'JPEG';
+
   if (structuredPages.length > 0) {
     const allRenderedPages: RenderedPdfPageSlice[] = [];
 
@@ -208,9 +225,11 @@ async function buildPdfAndCanvasFromElement({
       const pageEl = structuredPages[pIdx];
       const isFlowSlice = pageEl.getAttribute('data-pdf-flow') === 'true';
       const keepTogetherRatios: KeepTogetherRatioBox[] = [];
+      const approxHeight = Math.max(pageEl.scrollHeight || 0, pageEl.offsetHeight || 0, 1100);
+      const sliceScale = resolveSafeCanvasScale(scale, approxHeight, 794);
 
       const pageCanvas = await html2canvas(pageEl, {
-        scale,
+        scale: sliceScale,
         useCORS: true,
         allowTaint: false,
         backgroundColor: '#ffffff',
@@ -261,12 +280,15 @@ async function buildPdfAndCanvasFromElement({
           printableWidth,
           printableHeight,
           margin,
-          scale,
-          jpegQuality
+          sliceScale,
+          jpegQuality,
+          imageFormat
         );
         allRenderedPages.push(...slicedPages);
       } else {
-        const imgData = pageCanvas.toDataURL('image/jpeg', jpegQuality);
+        const imgData = imageFormat === 'png'
+          ? pageCanvas.toDataURL('image/png')
+          : pageCanvas.toDataURL('image/jpeg', jpegQuality);
         let renderW = printableWidth;
         let renderH = naturalImgH;
         let offsetX = margin;
@@ -295,7 +317,7 @@ async function buildPdfAndCanvasFromElement({
         pdf.addPage();
       }
       const pg = allRenderedPages[i];
-      pdf.addImage(pg.imgData, 'JPEG', pg.offsetX, pg.offsetY, pg.renderW, pg.renderH);
+      pdf.addImage(pg.imgData, pdfImageType, pg.offsetX, pg.offsetY, pg.renderW, pg.renderH, undefined, 'FAST');
 
       if (!hideFooter) {
         pdf.setFontSize(7.5);
@@ -306,9 +328,11 @@ async function buildPdfAndCanvasFromElement({
   } else {
     // DOKUMEN STANDARD / FLOW (Kartu Peserta atau Dokumen Wawancara / Observasi)
     const keepTogetherRatios: KeepTogetherRatioBox[] = [];
+    const approxHeight = Math.max(element.scrollHeight || 0, element.offsetHeight || 0, 1100);
+    const safeScale = resolveSafeCanvasScale(scale, approxHeight, 794);
 
     const canvas = await html2canvas(element, {
-      scale,
+      scale: safeScale,
       useCORS: true,
       allowTaint: false,
       backgroundColor: '#ffffff',
@@ -351,8 +375,10 @@ async function buildPdfAndCanvasFromElement({
     const totalImgHeight = (canvas.height * printableWidth) / canvas.width;
 
     if (totalImgHeight <= printableHeight) {
-      const imgData = canvas.toDataURL('image/jpeg', jpegQuality);
-      pdf.addImage(imgData, 'JPEG', margin, margin, printableWidth, totalImgHeight);
+      const imgData = imageFormat === 'png'
+        ? canvas.toDataURL('image/png')
+        : canvas.toDataURL('image/jpeg', jpegQuality);
+      pdf.addImage(imgData, pdfImageType, margin, margin, printableWidth, totalImgHeight, undefined, 'FAST');
 
       if (!hideFooter) {
         pdf.setFontSize(7.5);
@@ -366,8 +392,9 @@ async function buildPdfAndCanvasFromElement({
         printableWidth,
         printableHeight,
         margin,
-        scale,
-        jpegQuality
+        safeScale,
+        jpegQuality,
+        imageFormat
       );
       const totalPages = slicedPages.length || 1;
       for (let i = 0; i < slicedPages.length; i++) {
@@ -375,7 +402,7 @@ async function buildPdfAndCanvasFromElement({
           pdf.addPage();
         }
         const pg = slicedPages[i];
-        pdf.addImage(pg.imgData, 'JPEG', pg.offsetX, pg.offsetY, pg.renderW, pg.renderH);
+        pdf.addImage(pg.imgData, pdfImageType, pg.offsetX, pg.offsetY, pg.renderW, pg.renderH, undefined, 'FAST');
 
         if (!hideFooter) {
           pdf.setFontSize(7.5);
@@ -422,11 +449,22 @@ export async function generateElementPdfBase64(
     const { pdf, primaryCanvas, cleanFileName } = await buildPdfAndCanvasFromElement({
       ...options,
       format: 'f4',
-      scale: 2,
-      jpegQuality: 0.85
+      scale: 3.5,
+      imageFormat: 'png',
+      jpegQuality: 0.98
     });
-    const pdfDataUri = pdf.output('datauristring');
-    const imgBase64 = primaryCanvas.width > 0 ? primaryCanvas.toDataURL('image/jpeg', 0.85) : '';
+    let pdfDataUri = pdf.output('datauristring');
+    if (pdfDataUri.length > 18 * 1024 * 1024) {
+      const fallback = await buildPdfAndCanvasFromElement({
+        ...options,
+        format: 'f4',
+        scale: 3,
+        imageFormat: 'jpeg',
+        jpegQuality: 0.96
+      });
+      pdfDataUri = fallback.pdf.output('datauristring');
+    }
+    const imgBase64 = primaryCanvas.width > 0 ? primaryCanvas.toDataURL('image/png') : '';
     return {
       pdfBase64: pdfDataUri,
       imgBase64,
@@ -460,7 +498,9 @@ export async function downloadElementAsPdf(options: DownloadPdfOptions): Promise
     const { pdf, cleanFileName } = await buildPdfAndCanvasFromElement({
       ...options,
       format: 'f4',
-      scale: 3
+      scale: 3.5,
+      imageFormat: 'png',
+      jpegQuality: 0.98
     });
 
     let downloaded = false;
@@ -537,11 +577,15 @@ async function prepareClonedDocument(
       font-family: 'Plus Jakarta Sans', Arial, Helvetica, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
+      -webkit-font-smoothing: antialiased !important;
+      -moz-osx-font-smoothing: grayscale !important;
+      text-rendering: geometricPrecision !important;
       box-shadow: none !important;
       text-shadow: none !important;
     }
     img {
       display: inline-block !important;
+      image-rendering: -webkit-optimize-contrast !important;
     }
     body > div[style*="visibility: hidden"] > img,
     img[width="1"][height="1"] {

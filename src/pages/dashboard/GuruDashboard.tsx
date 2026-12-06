@@ -15,10 +15,7 @@ import {
   DAFTAR_PENGUJI_SISWA_LIST 
 } from '../../services/questionsConfig';
 import { HasilWawancaraOrtuPrintView } from './HasilWawancaraOrtuPrintView';
-import {
-  HasilObservasiSiswaPrintView,
-  generateObservasiSiswaPdfBase64,
-} from './HasilObservasiSiswaPrintView';
+import { HasilObservasiSiswaPrintView } from './HasilObservasiSiswaPrintView';
 import { RincianPembiayaanModal } from './RincianPembiayaanModal';
 import { SklKelulusanPrintModal } from './SklKelulusanPrintModal';
 import { formatRupiah } from '../../services/pembiayaanData';
@@ -685,9 +682,7 @@ export const GuruDashboard: React.FC<Props> = ({
   // Eksekusi simpan final setelah ditandatangani dan direview
   const handleCommitFinalWawancara = async (
     ttdOrtu: string,
-    ttdPewawancara: string,
-    pdfBase64?: string,
-    imgBase64?: string
+    ttdPewawancara: string
   ) => {
     if (!currentStudentOrtu) return;
 
@@ -709,9 +704,7 @@ export const GuruDashboard: React.FC<Props> = ({
       jsonAnswers: collectedAnswers,
       catatanKhusus: catatanKhususOrtu,
       ttdOrtuBase64: ttdOrtu,
-      ttdPewawancaraBase64: ttdPewawancara,
-      pdfBase64,
-      imgBase64
+      ttdPewawancaraBase64: ttdPewawancara
     };
 
     const res = await gasService.processWawancaraOrtu(formData);
@@ -722,15 +715,10 @@ export const GuruDashboard: React.FC<Props> = ({
     // Refresh list sambil tetap mempertahankan murid yang sedang dipilih
     await loadStudentList(savedOrtuId, currentStudentSiswa?.id);
 
-    const hasDirectDriveFile = Boolean(res.pdfUrl && res.pdfUrl.includes('/file/d/'));
     showAppAlert({
       title: 'Wawancara Berhasil Disahkan & Dikunci',
-      message: hasDirectDriveFile
-        ? 'Alhamdulillah! Hasil wawancara, tanda tangan digital, dan file PDF resmi berhasil disimpan ke Spreadsheet & Folder Google Drive.'
-        : 'Alhamdulillah! Hasil wawancara dan tanda tangan digital berhasil disahkan & dikunci di Spreadsheet.',
-      subMessage: hasDirectDriveFile
-        ? `Data wawancara Orang Tua untuk ${currentStudentOrtu.nama} (${savedOrtuId}) telah dikunci permanen dan file PDF tersimpan di Google Drive.`
-        : `Data wawancara untuk ${currentStudentOrtu.nama} (${savedOrtuId}) telah dikunci permanen. Catatan: Agar file PDF hasil unduhan otomatis tersimpan & menautkan link file di Kolom G (Link PDF), silakan perbarui kode di menu Koneksi Database → Salin Kode GAS lalu Deploy Versi Baru di Google Apps Script.`,
+      message: 'Alhamdulillah! Hasil wawancara dan tanda tangan digital berhasil disahkan & disimpan ke Google Spreadsheet.',
+      subMessage: `Data wawancara Orang Tua untuk ${currentStudentOrtu.nama} (${savedOrtuId}) telah dikunci permanen. Anda tetap dapat mengunduh PDF secara manual melalui pratinjau hasil wawancara.`,
       variant: 'success',
       confirmText: 'Selesai',
     });
@@ -900,31 +888,17 @@ export const GuruDashboard: React.FC<Props> = ({
       createdAt: formatDateTimeWib()
     };
 
-    // Hasilkan PDF Lembar Observasi Resmi (identik dengan pratinjau/unduhan resmi) lalu unggah ke Drive & tautkan pada kolom Link PDF
-    let pdfBase64 = '';
-    let imgBase64 = '';
-    try {
-      const generatedPdf = await generateObservasiSiswaPdfBase64(payload);
-      pdfBase64 = generatedPdf.pdfBase64;
-      imgBase64 = generatedPdf.imgBase64;
-    } catch (pdfErr) {
-      console.warn('Gagal menghasilkan PDF Lembar Observasi Resmi saat menyimpan:', pdfErr);
-    }
-
-    const res = await gasService.saveObservasiSiswa(payload, { pdfBase64, imgBase64 });
+    const res = await gasService.saveObservasiSiswa(payload);
     setSaving(false);
     setSavedSiswaResult(res.data);
 
     // Refresh list sambil tetap mempertahankan murid yang sedang dipilih
     await loadStudentList(currentStudentOrtu?.id, savedSiswaId);
 
-    const hasDirectDrivePdf = Boolean(res.pdfUrl && res.pdfUrl.includes('/file/d/'));
     showAppAlert({
       title: 'Lembar Observasi Murid Tersimpan',
       message: res.message,
-      subMessage: hasDirectDrivePdf
-        ? `Status evaluasi, rincian 4 mapel akademik, dan link file PDF resmi Lembar Observasi untuk ${currentStudentSiswa.nama} (${savedSiswaId}) telah tersimpan ke Database & Google Drive.`
-        : `Status evaluasi dan rincian 4 mapel akademik untuk ${currentStudentSiswa.nama} (${savedSiswaId}) telah disinkronkan ke Sheet Observasi & Sheet Kelulusan.`,
+      subMessage: `Status evaluasi dan rincian 4 mapel akademik untuk ${currentStudentSiswa.nama} (${savedSiswaId}) telah disinkronkan ke Sheet Observasi & Sheet Kelulusan. Unduh PDF manual tetap tersedia pada pratinjau hasil observasi.`,
       variant: 'success',
       confirmText: 'Selesai',
     });
@@ -2690,8 +2664,8 @@ export const GuruDashboard: React.FC<Props> = ({
           data={preSaveReviewModal}
           isPreSaveReview={true}
           onClose={() => setPreSaveReviewModal(null)}
-          onConfirmSave={(ttdOrtu, ttdPewawancara, pdfBase64, imgBase64) =>
-            handleCommitFinalWawancara(ttdOrtu, ttdPewawancara, pdfBase64, imgBase64)
+          onConfirmSave={(ttdOrtu, ttdPewawancara) =>
+            handleCommitFinalWawancara(ttdOrtu, ttdPewawancara)
           }
         />
       )}

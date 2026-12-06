@@ -3,13 +3,13 @@ import { HasilObservasiOrtuData, getAcademicYear } from '../../types';
 import { gasService } from '../../services/gasService';
 import { SignaturePad } from '../../components/SignaturePad';
 import { Download, X, FileText, CheckCircle2, PenTool, Save, Check, Smartphone, Loader2, Lock } from 'lucide-react';
-import { downloadElementAsPdf, generateElementPdfBase64 } from '../../utils/downloadPdfDocument';
+import { downloadElementAsPdf } from '../../utils/downloadPdfDocument';
 import { LOGO_PONDOK_DUTA_BASE64 } from '../../assets/logoBase64';
 
 interface Props {
   data: HasilObservasiOrtuData;
   onClose: () => void;
-  onConfirmSave?: (ttdOrtu: string, ttdPewawancara: string, pdfBase64?: string, imgBase64?: string) => void;
+  onConfirmSave?: (ttdOrtu: string, ttdPewawancara: string) => void | Promise<void>;
   isPreSaveReview?: boolean;
   signingRole?: 'pewawancara' | 'ortu';
   hideDownload?: boolean;
@@ -141,27 +141,7 @@ export const HasilWawancaraOrtuPrintView: React.FC<Props> = ({
 
     setIsSavingFinal(true);
     try {
-      let pdfBase64 = '';
-      let imgBase64 = '';
-      if (docRef.current) {
-        try {
-          const safeName = (data.namaSiswa || 'Murid').replace(/\s+/g, '_');
-          const safeId = (data.noPendaftaran || data.idSiswa || 'PD').replace(/\s+/g, '_');
-          const studentIdentityFooter = `${data.namaSiswa || '-'} (${data.noPendaftaran || data.idSiswa || '-'})`;
-          const generated = await generateElementPdfBase64({
-            element: docRef.current,
-            fileName: `Hasil_Wawancara_OTM_${safeId}_${safeName}.pdf`,
-            pdfTitle: `Hasil Wawancara OTM - ${data.namaSiswa} (${data.noPendaftaran || data.idSiswa || '-'})`,
-            footerText: `Hasil Wawancara OTM SPMB SMPIT Pondok Duta TP ${tahunPelajaran} · ${studentIdentityFooter} · Sah terverifikasi digital.`,
-            margin: 10
-          });
-          pdfBase64 = generated.pdfBase64;
-          imgBase64 = generated.imgBase64;
-        } catch (genErr) {
-          console.warn('Gagal membuat PDF pratinjau untuk arsip Drive:', genErr);
-        }
-      }
-      await onConfirmSave(ttdOrtu, ttdPewawancara, pdfBase64, imgBase64);
+      await onConfirmSave(ttdOrtu, ttdPewawancara);
     } finally {
       setIsSavingFinal(false);
     }
@@ -715,7 +695,7 @@ export const HasilWawancaraOrtuPrintView: React.FC<Props> = ({
                 {isSavingFinal ? (
                   <>
                     <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
-                    <span className="truncate">Menyimpan &amp; Mengarsipkan PDF...</span>
+                    <span className="truncate">Menyimpan Hasil...</span>
                   </>
                 ) : (
                   <>

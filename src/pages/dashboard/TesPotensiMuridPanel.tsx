@@ -1,7 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   getDynamicBankSoal,
-  getJadwalTesPotensi,
   JadwalTpaConfig,
   KelompokTesPotensi,
   SoalTesPotensiItem,
@@ -37,6 +36,7 @@ import {
   MousePointerClick,
   EyeOff,
   Download,
+  RefreshCw,
 } from 'lucide-react';
 
 interface TesPotensiMuridPanelProps {
@@ -46,6 +46,8 @@ interface TesPotensiMuridPanelProps {
   saving: boolean;
   initialKelompok?: KelompokTesPotensi;
   isAdminPreview?: boolean;
+  onRefreshSchedule?: () => Promise<void>;
+  syncingSchedule?: boolean;
 }
 
 const MAX_LOCKDOWN_VIOLATIONS = 3;
@@ -225,12 +227,29 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
   saving,
   initialKelompok = 'AKADEMIK',
   isAdminPreview = false,
+  onRefreshSchedule,
+  syncingSchedule = false,
 }) => {
-  const { isInstalled, isInstallable, isIOS, isAndroid, install } = usePWAInstall();
+  const { isInstalled, isAppInstalledOnDevice, isInstallable, isIOS, isAndroid, install } = usePWAInstall();
 
   const [bankSoal, setBankSoal] = useState<SoalTesPotensiItem[]>(() => getDynamicBankSoal());
-  const [jadwalTpa, setJadwalTpa] = useState<JadwalTpaConfig>(() => getJadwalTesPotensi());
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // Jadwal TPA dibaca KHUSUS dari data database siswa ini sendiri (Wawancara_Siswa), tidak berbagi global antar siswa
+  const jadwalTpa: JadwalTpaConfig = useMemo(
+    () => ({
+      aktif: Boolean(wawancaraSiswaForm.jadwalTpaAktif),
+      waktuBuka: wawancaraSiswaForm.jadwalTpaWaktuBuka || '',
+      waktuTutup: wawancaraSiswaForm.jadwalTpaWaktuTutup || '',
+      updatedAt: wawancaraSiswaForm.jadwalTpaUpdatedAt,
+    }),
+    [
+      wawancaraSiswaForm.jadwalTpaAktif,
+      wawancaraSiswaForm.jadwalTpaWaktuBuka,
+      wawancaraSiswaForm.jadwalTpaWaktuTutup,
+      wawancaraSiswaForm.jadwalTpaUpdatedAt,
+    ]
+  );
 
   const [activeKelompok, setActiveKelompok] = useState<KelompokTesPotensi>(initialKelompok);
   const [filterMapelAkademik, setFilterMapelAkademik] = useState<
@@ -257,7 +276,6 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
   useEffect(() => {
     const syncTpaConfig = () => {
       setBankSoal(getDynamicBankSoal());
-      setJadwalTpa(getJadwalTesPotensi());
     };
     window.addEventListener('spmb_tpa_updated', syncTpaConfig);
     window.addEventListener('spmb_db_updated', syncTpaConfig);
@@ -1055,10 +1073,16 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
           </div>
         </div>
 
-        {/* Tombol Install Aplikasi */}
+        {/* Tombol Cerdas Install / Buka Aplikasi PWA Terinstal */}
         <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
           <div className="flex flex-wrap items-center gap-3">
-            {isInstallable ? (
+            {isAppInstalledOnDevice ? (
+              <PWAInstallButton
+                variant="hero"
+                smartLaunchWhenInstalled
+                launchSubtab="wawancara-siswa"
+              />
+            ) : isInstallable ? (
               <button
                 type="button"
                 onClick={() => install()}
@@ -1068,15 +1092,26 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
                 <span>Install Aplikasi SPMB Sekarang</span>
               </button>
             ) : (
-              <PWAInstallButton variant="hero" />
+              <PWAInstallButton
+                variant="hero"
+                smartLaunchWhenInstalled
+                launchSubtab="wawancara-siswa"
+              />
             )}
-            <span className="text-xs text-slate-500">
-              {isAndroid
-                ? 'Perangkat terdeteksi: Android'
-                : isIOS
-                ? 'Perangkat terdeteksi: iOS / iPadOS'
-                : 'Perangkat terdeteksi: Desktop / Browser Web'}
-            </span>
+            <div className="flex flex-col">
+              <span className="text-xs font-semibold text-slate-700">
+                {isAppInstalledOnDevice
+                  ? 'Status: Aplikasi PWA terdeteksi sudah terinstal — klik untuk langsung membuka aplikasi.'
+                  : 'Status: Aplikasi PWA belum terinstal — klik untuk menampilkan popup instalasi.'}
+              </span>
+              <span className="text-[11px] text-slate-500">
+                {isAndroid
+                  ? 'Perangkat terdeteksi: Android'
+                  : isIOS
+                  ? 'Perangkat terdeteksi: iOS / iPadOS'
+                  : 'Perangkat terdeteksi: Desktop / Browser Web'}
+              </span>
+            </div>
           </div>
 
           {/* Akses Pratinjau Khusus Admin (Murid TIDAK pernah melihat tombol ini) */}
@@ -1224,6 +1259,24 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
                     jadwalTpa.waktuTutup
                   ).toLocaleString('id-ID')}.`}
             </p>
+            {onRefreshSchedule && (
+              <div className="pt-2 flex flex-col items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={syncingSchedule}
+                  onClick={() => onRefreshSchedule()}
+                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingSchedule ? 'animate-spin' : ''}`} />
+                  <span>
+                    {syncingSchedule ? 'Memeriksa Jadwal dari Database...' : 'Periksa Status Jadwal Sekarang'}
+                  </span>
+                </button>
+                <span className="text-[11px] text-slate-400">
+                  Halaman ini juga otomatis mengecek pembaruan jadwal dari Pengawas setiap beberapa detik.
+                </span>
+              </div>
+            )}
           </div>
         ) : (
           <div className="p-6 sm:p-8 rounded-2xl bg-white border border-slate-200 space-y-6">

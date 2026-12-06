@@ -1,5 +1,5 @@
 // Service Worker for SPMB SMPIT Pondok Duta PWA
-const CACHE_NAME = 'spmb-pondok-duta-v6';
+const CACHE_NAME = 'spmb-pondok-duta-v7';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
@@ -45,12 +45,14 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
 
-  // Bypass Vite dev server virtual modules and source files
+  // Bypass Vite dev server virtual modules, API routes, Netlify functions, and source files
   if (
     url.pathname.startsWith('/@') ||
     url.pathname.startsWith('/src/') ||
     url.pathname.startsWith('/node_modules/') ||
-    url.search.includes('v=') && url.pathname.includes('/node_modules/')
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/.netlify/') ||
+    (url.search.includes('v=') && url.pathname.includes('/node_modules/'))
   ) {
     return;
   }

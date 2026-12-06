@@ -139,7 +139,38 @@ export const SiswaDashboard: React.FC<Props> = ({
         gasService.getSiswaDetail(activeNo).then(detail => {
           if (detail) {
             setBiodataForm(detail.siswa);
-            if (detail.wawancaraSiswa) setWawancaraSiswaForm(detail.wawancaraSiswa);
+            if (detail.wawancaraSiswa) {
+              const incomingWs = detail.wawancaraSiswa;
+              setWawancaraSiswaForm(prev => {
+                const sameStudent =
+                  !prev.noPendaftaran ||
+                  (prev.noPendaftaran || '').trim().toUpperCase() ===
+                    (incomingWs.noPendaftaran || activeNo).trim().toUpperCase();
+                if (!sameStudent) return incomingWs;
+                const prevHasAnswers = Object.keys(prev.jawabanTesPotensi || {}).length > 0;
+                if (prevHasAnswers) {
+                  // Pertahankan seluruh jawaban & skor lokal murid yang sedang mengerjakan;
+                  // perbarui HANYA status kontrol dari pengawas (jadwal buka/tutup & sanksi blokir)
+                  return {
+                    ...incomingWs,
+                    ...prev,
+                    jadwalTpaAktif: incomingWs.jadwalTpaAktif,
+                    jadwalTpaWaktuBuka: incomingWs.jadwalTpaWaktuBuka,
+                    jadwalTpaWaktuTutup: incomingWs.jadwalTpaWaktuTutup,
+                    jadwalTpaUpdatedBy: incomingWs.jadwalTpaUpdatedBy,
+                    jadwalTpaUpdatedAt: incomingWs.jadwalTpaUpdatedAt,
+                    isBlockedTpa: incomingWs.isBlockedTpa,
+                    alasanBlokirTpa: incomingWs.alasanBlokirTpa,
+                    waktuBlokirTpa: incomingWs.waktuBlokirTpa,
+                    diblokirOleh: incomingWs.diblokirOleh,
+                  };
+                }
+                return {
+                  ...prev,
+                  ...incomingWs,
+                };
+              });
+            }
           }
         });
       }
@@ -149,6 +180,61 @@ export const SiswaDashboard: React.FC<Props> = ({
       window.removeEventListener('spmb_db_updated', handleDbUpdate);
     };
   }, [currentUser, selectedNoPendaftaran]);
+
+  const [syncingTpaSchedule, setSyncingTpaSchedule] = useState(false);
+
+  const handleRefreshTpaScheduleFromCloud = async (silent = false) => {
+    const activeNo =
+      (currentUser?.role === 'siswa' && currentUser?.kodePendaftaran ? currentUser.kodePendaftaran : '') ||
+      selectedNoPendaftaran ||
+      biodataForm.noPendaftaran ||
+      '';
+    if (!activeNo) return;
+    if (!silent) setSyncingTpaSchedule(true);
+    try {
+      await gasService.syncFromSpreadsheet(undefined, true);
+      const latestWs = gasService.getWawancaraSiswa(activeNo);
+      if (latestWs) {
+        setWawancaraSiswaForm(prev => {
+          const sameStudent =
+            !prev.noPendaftaran ||
+            (prev.noPendaftaran || '').trim().toUpperCase() === activeNo.trim().toUpperCase();
+          if (!sameStudent) return latestWs;
+          const prevHasAnswers = Object.keys(prev.jawabanTesPotensi || {}).length > 0;
+          if (prevHasAnswers) {
+            return {
+              ...latestWs,
+              ...prev,
+              jadwalTpaAktif: latestWs.jadwalTpaAktif,
+              jadwalTpaWaktuBuka: latestWs.jadwalTpaWaktuBuka,
+              jadwalTpaWaktuTutup: latestWs.jadwalTpaWaktuTutup,
+              jadwalTpaUpdatedBy: latestWs.jadwalTpaUpdatedBy,
+              jadwalTpaUpdatedAt: latestWs.jadwalTpaUpdatedAt,
+              isBlockedTpa: latestWs.isBlockedTpa,
+              alasanBlokirTpa: latestWs.alasanBlokirTpa,
+              waktuBlokirTpa: latestWs.waktuBlokirTpa,
+              diblokirOleh: latestWs.diblokirOleh,
+            };
+          }
+          return {
+            ...prev,
+            ...latestWs,
+          };
+        });
+      }
+    } finally {
+      if (!silent) setSyncingTpaSchedule(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'wawancara-siswa') return;
+    handleRefreshTpaScheduleFromCloud(true);
+    const intervalId = window.setInterval(() => {
+      handleRefreshTpaScheduleFromCloud(true);
+    }, 8000);
+    return () => window.clearInterval(intervalId);
+  }, [activeTab, currentUser, selectedNoPendaftaran]);
 
   const handleRefreshDraftOrtuFromCloud = async (silent = false) => {
     const activeNo =
@@ -787,6 +873,8 @@ export const SiswaDashboard: React.FC<Props> = ({
               onSaveTesPotensi={handleSaveTesPotensiMurid}
               saving={saving}
               isAdminPreview={currentUser?.role === 'admin'}
+              onRefreshSchedule={() => handleRefreshTpaScheduleFromCloud(false)}
+              syncingSchedule={syncingTpaSchedule}
             />
           ) : (
             <form onSubmit={handleSaveWawancaraSiswa} className="space-y-6">

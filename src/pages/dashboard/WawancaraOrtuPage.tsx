@@ -206,9 +206,7 @@ export const WawancaraOrtuPage: React.FC<Props> = ({ onOpenGasConfig, onOpenPand
   // Simpan final hasil wawancara beserta tanda tangan elektronik
   const handleConfirmSave = async (
     ttdOrtu: string,
-    ttdPewawancara: string,
-    pdfBase64?: string,
-    imgBase64?: string
+    ttdPewawancara: string
   ) => {
     if (!reviewModalData) return;
     setSaving(true);
@@ -223,9 +221,7 @@ export const WawancaraOrtuPage: React.FC<Props> = ({ onOpenGasConfig, onOpenPand
       namaPewawancara: reviewModalData.namaPewawancara,
       jsonAnswers: reviewModalData.jsonAnswers,
       ttdOrtuBase64: ttdOrtu,
-      ttdPewawancaraBase64: ttdPewawancara,
-      pdfBase64,
-      imgBase64
+      ttdPewawancaraBase64: ttdPewawancara
     };
 
     const res = await gasService.processWawancaraOrtu(payload);

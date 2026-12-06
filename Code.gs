@@ -7,7 +7,8 @@
  */
 
 const SPREADSHEET_ID = "1sKTeUlnxa9aquB8rBZfULrx7ZUaP1v-7pFBzu5EW3m8";
-const DEFAULT_FOLDER_ID = "1jAcyugqheVYkOG-RnuuqQgeUMvfwrVEo";
+const DEFAULT_FOLDER_ID = "16x-Gn6sgR9J6fqfx7Z64yw1pTUXgQzjw";
+const LEGACY_FOLDER_ID = "1jAcyugqheVYkOG-RnuuqQgeUMvfwrVEo";
 
 const SHEET_SETTING = "Setting";
 const SHEET_USERS = "Users";
@@ -199,7 +200,8 @@ const DATA_INDUK_HEADERS = [
   "Tahun Pelajaran",
   "Tanggal Diterima",
   "Catatan Khusus",
-  "Updated At"
+  "Updated At",
+  "Link PDF Buku Induk"
 ];
 
 function getSpreadsheet() {
@@ -211,38 +213,178 @@ function getSpreadsheet() {
   return SpreadsheetApp.getActiveSpreadsheet();
 }
 
+function normalizeDriveFolderUrl(input) {
+  var fallback = "https://drive.google.com/drive/folders/" + DEFAULT_FOLDER_ID;
+  if (!input) return fallback;
+  var str = String(input).trim();
+  if (!str) return fallback;
+  if (str.indexOf(LEGACY_FOLDER_ID) !== -1) return fallback;
+  return str;
+}
+
 function extractDriveFolderId(input) {
   if (!input) return DEFAULT_FOLDER_ID;
   var str = String(input).trim();
   if (!str) return DEFAULT_FOLDER_ID;
 
+  var extracted = str;
   if (str.indexOf("/folders/") !== -1) {
     var parts = str.split("/folders/");
     if (parts.length > 1) {
       var idPart = parts[1].split("/")[0].split("?")[0].split("&")[0].trim();
-      if (idPart) return idPart;
+      if (idPart) extracted = idPart;
     }
-  }
-  if (str.indexOf("id=") !== -1) {
+  } else if (str.indexOf("id=") !== -1) {
     var idParts = str.split("id=");
     if (idParts.length > 1) {
       var cleanId = idParts[1].split("&")[0].split("/")[0].trim();
-      if (cleanId) return cleanId;
+      if (cleanId) extracted = cleanId;
     }
   }
-  return str;
+
+  if (!extracted || extracted === LEGACY_FOLDER_ID) {
+    return DEFAULT_FOLDER_ID;
+  }
+  return extracted;
 }
 
 /**
- * Mengunggah gambar Base64 langsung ke dalam Folder Google Drive.
+ * Menghitung Tahun Pelajaran & Kode Folder 4 Digit SPMB secara otomatis (WIB / Asia/Jakarta).
+ * Aturan pergantian bulan Agustus:
+ * - Bulan Agustus s.d. Desember tahun Y -> SPMB Tahun Ajaran (Y+1)/(Y+2), kode folder misal Agustus 2026 -> "2728".
+ * - Bulan Januari s.d. Juli tahun Y -> SPMB Tahun Ajaran Y/(Y+1), kode folder misal Jan-Jul 2027 -> "2728".
  */
-function uploadImageToDriveFolder(base64DataUrl, filePrefix, folderLinkOrId) {
+function getSpmbAcademicYearInfo(dateObj) {
+  var now = dateObj instanceof Date ? dateObj : new Date();
+  var yearNum = Number(Utilities.formatDate(now, "Asia/Jakarta", "yyyy"));
+  var monthNum = Number(Utilities.formatDate(now, "Asia/Jakarta", "MM"));
+  var startYear = monthNum >= 8 ? (yearNum + 1) : yearNum;
+  var endYear = startYear + 1;
+  var folderCode = String(startYear).slice(-2) + String(endYear).slice(-2);
+  return {
+    academicYear: startYear + "/" + endYear,
+    folderCode: folderCode,
+    startYear: startYear,
+    endYear: endYear
+  };
+}
+
+/**
+ * Mencari atau membuat subfolder di dalam parentFolder (pencarian case-insensitive agar tidak duplikat).
+ */
+function getOrCreateChildFolder(parentFolder, folderName) {
+  var cleanName = String(folderName || "").trim();
+  if (!cleanName) return parentFolder;
+
+  // 1. Cek exact match (paling cepat)
+  var exactIter = parentFolder.getFoldersByName(cleanName);
+  if (exactIter.hasNext()) {
+    return exactIter.next();
+  }
+
+  // 2. Cek case-insensitive agar folder seperti "2728" atau "Data Induk" tidak pernah terduplikasi
+  var targetLower = cleanName.toLowerCase();
+  var allFolders = parentFolder.getFolders();
+  while (allFolders.hasNext()) {
+    var f = allFolders.next();
+    if (String(f.getName() || "").trim().toLowerCase() === targetLower) {
+      return f;
+    }
+  }
+
+  // 3. Buat folder baru secara otomatis jika belum ada
+  return parentFolder.createFolder(cleanName);
+}
+
+/**
+ * Menentukan nama subfolder menu secara otomatis berdasarkan menu asal atau prefix nama file.
+ */
+function inferMenuSubfolderInfo(menuFolder, filePrefix) {
+  var explicitMenu = String(menuFolder || "").trim();
+  var prefixUpper = String(filePrefix || "").trim().toUpperCase();
+
+  if (
+    !explicitMenu &&
+    (prefixUpper.indexOf("LOGO_SEKOLAH") === 0 || prefixUpper.indexOf("FOTO_BADGE") === 0)
+  ) {
+    return { isSchoolAsset: true, subFolderName: "Header & Logo" };
+  }
+
+  if (explicitMenu) {
+    var cleanMenu = explicitMenu.replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim();
+    if (cleanMenu.toLowerCase() === "header & logo" || cleanMenu.toLowerCase() === "aset sekolah") {
+      return { isSchoolAsset: true, subFolderName: "Header & Logo" };
+    }
+    return { isSchoolAsset: false, subFolderName: cleanMenu };
+  }
+
+  if (prefixUpper.indexOf("BUKU_INDUK") === 0 || prefixUpper.indexOf("COVER_RAPOR") === 0) {
+    return { isSchoolAsset: false, subFolderName: "Data Induk" };
+  }
+  if (prefixUpper.indexOf("HASIL_WAWANCARA") === 0) {
+    return { isSchoolAsset: false, subFolderName: "Wawancara Orang Tua" };
+  }
+  if (prefixUpper.indexOf("LEMBAR_OBSERVASI") === 0) {
+    return { isSchoolAsset: false, subFolderName: "Observasi & Penilaian Murid" };
+  }
+  if (prefixUpper.indexOf("TES_POTENSI") === 0 || prefixUpper.indexOf("TPA_") === 0) {
+    return { isSchoolAsset: false, subFolderName: "Tes Potensi Murid" };
+  }
+  if (prefixUpper.indexOf("SURAT_KETERANGAN") === 0 || prefixUpper.indexOf("SKHS_") === 0) {
+    return { isSchoolAsset: false, subFolderName: "Kelulusan" };
+  }
+  if (prefixUpper.indexOf("KARTU_PESERTA") === 0) {
+    return { isSchoolAsset: false, subFolderName: "Kartu Peserta" };
+  }
+  return { isSchoolAsset: false, subFolderName: "Dokumen SPMB" };
+}
+
+/**
+ * Mengarahkan penyimpanan file ke struktur otomatis:
+ * - Dokumen PDF SPMB: [Folder Utama] / [Tahun Ajaran mis. 2728] / [Subfolder Menu mis. Data Induk]
+ * - Aset Sekolah (Logo/Badge): [Folder Utama] / Header & Logo
+ */
+function resolveTargetDriveFolder(rootFolderLinkOrId, menuFolder, filePrefix) {
+  var rootFolderId = extractDriveFolderId(rootFolderLinkOrId || DEFAULT_FOLDER_ID);
+  var rootFolder = DriveApp.getFolderById(rootFolderId);
+  var tpInfo = getSpmbAcademicYearInfo();
+  var subInfo = inferMenuSubfolderInfo(menuFolder, filePrefix);
+
+  if (subInfo.isSchoolAsset) {
+    var assetFolder = getOrCreateChildFolder(rootFolder, subInfo.subFolderName);
+    return {
+      folder: assetFolder,
+      rootFolderId: rootFolderId,
+      yearCode: tpInfo.folderCode,
+      academicYear: tpInfo.academicYear,
+      subFolderName: subInfo.subFolderName,
+      folderPath: subInfo.subFolderName
+    };
+  }
+
+  var yearFolder = getOrCreateChildFolder(rootFolder, tpInfo.folderCode);
+  var menuSubFolder = getOrCreateChildFolder(yearFolder, subInfo.subFolderName);
+  return {
+    folder: menuSubFolder,
+    rootFolderId: rootFolderId,
+    yearCode: tpInfo.folderCode,
+    academicYear: tpInfo.academicYear,
+    subFolderName: subInfo.subFolderName,
+    folderPath: tpInfo.folderCode + "/" + subInfo.subFolderName
+  };
+}
+
+/**
+ * Mengunggah gambar atau PDF Base64 langsung ke dalam Folder Google Drive
+ * dengan struktur otomatis [Folder Utama] / [Tahun Ajaran] / [Subfolder Menu].
+ */
+function uploadImageToDriveFolder(base64DataUrl, filePrefix, folderLinkOrId, menuFolder) {
   if (!base64DataUrl || typeof base64DataUrl !== "string" || (!base64DataUrl.startsWith("data:image/") && !base64DataUrl.startsWith("data:application/pdf"))) {
     return null;
   }
   try {
-    const folderId = extractDriveFolderId(folderLinkOrId || DEFAULT_FOLDER_ID);
-    const folder = DriveApp.getFolderById(folderId);
+    const targetInfo = resolveTargetDriveFolder(folderLinkOrId || DEFAULT_FOLDER_ID, menuFolder, filePrefix);
+    const folder = targetInfo.folder;
 
     const parts = base64DataUrl.split(",");
     if (parts.length < 2) return null;
@@ -264,7 +406,7 @@ function uploadImageToDriveFolder(base64DataUrl, filePrefix, folderLinkOrId) {
 
     const fileName = filePrefix.indexOf("." + ext) !== -1
       ? filePrefix
-      : ((filePrefix.indexOf("Hasil_Wawancara") === 0 || filePrefix.indexOf("Surat_Keterangan") === 0 || filePrefix.indexOf("Lembar_") === 0 || filePrefix.indexOf("Kartu_Peserta") === 0)
+      : ((filePrefix.indexOf("Hasil_Wawancara") === 0 || filePrefix.indexOf("Surat_Keterangan") === 0 || filePrefix.indexOf("Lembar_") === 0 || filePrefix.indexOf("Kartu_Peserta") === 0 || filePrefix.indexOf("Buku_Induk") === 0 || filePrefix.indexOf("Cover_Rapor") === 0)
           ? (filePrefix + "." + ext)
           : (filePrefix + "_SMPIT_Pondok_Duta." + ext));
 
@@ -286,6 +428,7 @@ function uploadImageToDriveFolder(base64DataUrl, filePrefix, folderLinkOrId) {
     return {
       fileId: fileId,
       fileName: fileName,
+      folderPath: targetInfo.folderPath,
       imageUrl: "https://lh3.googleusercontent.com/d/" + fileId,
       thumbnailUrl: "https://drive.google.com/thumbnail?id=" + fileId + "&sz=w1200",
       driveViewUrl: "https://drive.google.com/file/d/" + fileId + "/view"
@@ -716,18 +859,23 @@ function setupSheets(customHeadersMap) {
       nowIso
     ]);
   } else {
-    // Pastikan baris KEPALA_SEKOLAH_NAMA, KEPALA_SEKOLAH_NIK, dan TANGGAL_PENGESAHAN selalu ada di Sheet Setting meskipun sheet sudah terisi sebelumnya
+    // Pastikan baris DRIVE_FOLDER_LINK terbaru, KEPALA_SEKOLAH_NAMA, KEPALA_SEKOLAH_NIK, dan TANGGAL_PENGESAHAN selalu sinkron di Sheet Setting
     const existingSettingRows = settingSheet.getDataRange().getValues();
     let hasKepsekNama = false;
     let hasKepsekNik = false;
     let hasTglPengesahan = false;
+    const nowIso = formatDateTimeWib(new Date());
     for (let r = 1; r < existingSettingRows.length; r++) {
       const k = String(existingSettingRows[r][0] || "").trim();
+      const v = String(existingSettingRows[r][1] || "").trim();
+      if (k === "DRIVE_FOLDER_LINK" && (!v || v.indexOf(LEGACY_FOLDER_ID) !== -1)) {
+        settingSheet.getRange(r + 1, 2).setValue("https://drive.google.com/drive/folders/" + DEFAULT_FOLDER_ID);
+        settingSheet.getRange(r + 1, 4).setValue(nowIso);
+      }
       if (k === "KEPALA_SEKOLAH_NAMA") hasKepsekNama = true;
       if (k === "KEPALA_SEKOLAH_NIK") hasKepsekNik = true;
       if (k === "TANGGAL_PENGESAHAN") hasTglPengesahan = true;
     }
-    const nowIso = formatDateTimeWib(new Date());
     if (!hasKepsekNama) {
       settingSheet.appendRow([
         "KEPALA_SEKOLAH_NAMA",
@@ -807,20 +955,23 @@ function setupSheets(customHeadersMap) {
     "Status Wawancara", "TTD Ortu Signed", "JSON Detail Hasil"
   ]);
 
-  // 7. Sheet Observasi_Siswa
+  // 7. Sheet Observasi_Siswa (Kolom T-Y ditambahkan di akhir agar 100% kompatibel dengan baris data lama A-S)
   ensureSheet(SHEET_SISWA_OBS, [
     "Timestamp", "ID Siswa", "Nama Siswa", "Nama Penguji",
     "Nilai Tahsin", "Catatan Tahsin",
     "Nilai Tahfidz", "Juz Diuji", "Catatan Tahfidz",
     "Nilai Karakter", "Catatan Karakter",
     "Nilai Akademik", "Catatan Akademik",
-    "Total Skor", "Rata-Rata", "Rekomendasi", "Catatan Penguji", "Link PDF", "JSON Detail Observasi"
+    "Total Skor", "Rata-Rata", "Rekomendasi", "Catatan Penguji", "Link PDF", "JSON Detail Observasi",
+    "Nilai Matematika", "Nilai IPA", "Nilai Bahasa Indonesia", "Nilai Bahasa Inggris",
+    "Nilai Psikotes", "Catatan Psikotes"
   ]);
 
   // 8. Sheet Wawancara_Siswa
   ensureSheet(SHEET_WAWANCARA_SISWA, [
     "Timestamp", "No Pendaftaran", "Nama Lengkap", "Asal Sekolah",
-    "Motivasi Masuk", "Target Hafalan", "JSON Detail Asesmen"
+    "Motivasi Masuk", "Target Hafalan", "JSON Detail Asesmen",
+    "Status Jadwal TPA", "Waktu Buka TPA", "Waktu Tutup TPA"
   ]);
 
   // 9. Sheet Kelulusan (13 Kolom Resmi termasuk 3 Kolom Status Pengumuman per Baris Siswa)
@@ -949,7 +1100,7 @@ function getSettingsFromSheet() {
   for (let i = 1; i < rows.length; i++) {
     const key = String(rows[i][0] || "").trim();
     const val = String(rows[i][1] || "");
-    if (key === "DRIVE_FOLDER_LINK" && val) settings.driveFolderUrl = val;
+    if (key === "DRIVE_FOLDER_LINK" && val) settings.driveFolderUrl = normalizeDriveFolderUrl(val);
     if (key === "LOGO_URL") settings.logoUrl = val;
     if (key === "LOGO_DRIVE_LINK") settings.logoDriveUrl = val;
     if (key === "HERO_PHOTO_URL") settings.heroPhotoUrl = val;
@@ -970,13 +1121,13 @@ function saveSettingsToSheet(payload) {
   const nowIso = formatDateTimeWib(new Date());
 
   const currentSettings = getSettingsFromSheet();
-  const targetFolderUrl = settings.driveFolderUrl || currentSettings.driveFolderUrl || ("https://drive.google.com/drive/folders/" + DEFAULT_FOLDER_ID);
+  const targetFolderUrl = normalizeDriveFolderUrl(settings.driveFolderUrl || currentSettings.driveFolderUrl);
 
   if (settings.driveFolderUrl !== undefined) {
     upsertRowByKey(sheet, 0, "DRIVE_FOLDER_LINK", [
       "DRIVE_FOLDER_LINK",
-      safeCellString(settings.driveFolderUrl),
-      "Link Folder Google Drive untuk menyimpan PDF hasil wawancara, Logo & Foto Badge",
+      safeCellString(normalizeDriveFolderUrl(settings.driveFolderUrl)),
+      "Link Folder Utama Google Drive (otomatis membuat folder Tahun Ajaran & subfolder per menu)",
       nowIso
     ], 2);
   }
@@ -1188,15 +1339,21 @@ function doPost(e) {
       result = saveSettingsToSheet(postData);
     } else if (action === "uploadAssetToDrive") {
       const currentSettings = getSettingsFromSheet();
-      const folderUrl = postData.driveFolderUrl || currentSettings.driveFolderUrl;
-      const uploaded = uploadImageToDriveFolder(postData.base64Data, postData.filePrefix || "Asset_SPMB", folderUrl);
+      const folderUrl = normalizeDriveFolderUrl(postData.driveFolderUrl || currentSettings.driveFolderUrl);
+      const uploaded = uploadImageToDriveFolder(
+        postData.base64Data,
+        postData.filePrefix || "Asset_SPMB",
+        folderUrl,
+        postData.menuFolder || postData.subFolder || ""
+      );
       if (uploaded) {
         result = {
           success: true,
           fileId: uploaded.fileId,
           imageUrl: uploaded.imageUrl,
           driveViewUrl: uploaded.driveViewUrl,
-          message: "File gambar berhasil diunggah ke Folder Google Drive!"
+          folderPath: uploaded.folderPath || "",
+          message: "File berhasil diunggah ke Folder Google Drive (" + (uploaded.folderPath || "Drive") + ")!"
         };
       } else {
         result = {
@@ -1211,6 +1368,7 @@ function doPost(e) {
         message: proc.message,
         pdfUrl: proc.pdfUrl,
         fileId: proc.fileId || "",
+        folderPath: proc.folderPath || "",
         fromClientPdf: Boolean(proc.fromClientPdf)
       };
     } else if (action === "saveDraftWawancaraOrtu" || action === "saveTtdOrtuFromHp") {
@@ -1229,8 +1387,16 @@ function doPost(e) {
       result = updateStatusPengumumanInSheet(postData);
     } else if (action === "saveDataInduk" || action === "saveBatchDataInduk" || action === "syncDataInduk") {
       result = saveBatchDataIndukToSheet(postData);
+    } else if (action === "saveBukuIndukPdf" || action === "generateBukuIndukPdf") {
+      result = generateAndSaveBukuIndukPdf(postData.item || postData.data || postData, {
+        driveFolderUrl: postData.driveFolderUrl || "",
+        menuFolder: postData.menuFolder || "Data Induk",
+        pdfBase64: postData.pdfBase64 || ""
+      });
+    } else if (action === "deleteDataInduk" || action === "removeDataInduk") {
+      result = deleteDataIndukFromSheet(postData.noPendaftaran || postData.id || "");
     } else if (action === "updateNis") {
-      result = updateStudentNisInSheet(postData.noPendaftaran, postData.nis);
+      result = updateStudentNisInSheet(postData.noPendaftaran, postData.nis, postData.driveFolderUrl || "", postData.pdfBase64 || "");
     } else if (action === "savePembiayaanList") {
       result = savePembiayaanListToSheet(postData);
     } else if (action === "syncAllToSheet") {
@@ -1528,11 +1694,506 @@ function upsertSiswaToSheet(siswa) {
   return { success: true, message: "Biodata lengkap siswa berhasil disimpan di database (seluruh kolom terisi tanpa JSON)." };
 }
 
+function escapeHtmlVal(v) {
+  return String(v === undefined || v === null || v === "" ? "-" : v)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function findWawancaraOrtuRecordForStudent(noPendaftaran, namaLengkap) {
+  var ss = getSpreadsheet();
+  var sheet = ss.getSheetByName(SHEET_DB_NAME);
+  if (!sheet || sheet.getLastRow() < 2) return null;
+  var targetNo = String(noPendaftaran || "").trim().toUpperCase();
+  var targetName = String(namaLengkap || "").trim().toUpperCase();
+  var rows = sheet.getDataRange().getValues();
+  for (var i = rows.length - 1; i >= 1; i--) {
+    var rowNo = String(rows[i][1] || "").trim().toUpperCase();
+    var rowName = String(rows[i][2] || "").trim().toUpperCase();
+    if ((targetNo && rowNo === targetNo) || (targetName && rowName === targetName)) {
+      if (rows[i][9]) {
+        try {
+          return JSON.parse(String(rows[i][9]));
+        } catch (e) {}
+      }
+      return {
+        idSiswa: rows[i][1] || noPendaftaran,
+        namaSiswa: rows[i][2] || namaLengkap,
+        namaPanggilan: rows[i][3] || "-",
+        catatanKhusus: rows[i][4] || "-",
+        namaPewawancara: rows[i][5] || "-",
+        pdfUrl: rows[i][6] || "",
+        jsonAnswers: []
+      };
+    }
+  }
+  return null;
+}
+
+function findObservasiSiswaRecordForStudent(noPendaftaran, namaLengkap) {
+  var ss = getSpreadsheet();
+  var sheet = ss.getSheetByName(SHEET_SISWA_OBS);
+  if (!sheet || sheet.getLastRow() < 2) return null;
+  var targetNo = String(noPendaftaran || "").trim().toUpperCase();
+  var targetName = String(namaLengkap || "").trim().toUpperCase();
+  var rows = sheet.getDataRange().getValues();
+  for (var i = rows.length - 1; i >= 1; i--) {
+    var rowNo = String(rows[i][1] || "").trim().toUpperCase();
+    var rowName = String(rows[i][2] || "").trim().toUpperCase();
+    if ((targetNo && rowNo === targetNo) || (targetName && rowName === targetName)) {
+      var parsed = null;
+      if (rows[i][18]) {
+        try {
+          parsed = JSON.parse(String(rows[i][18]));
+        } catch (e) {}
+      }
+      var rec = parsed || {};
+      rec.noPendaftaran = rec.noPendaftaran || String(rows[i][1] || noPendaftaran || "");
+      rec.namaSiswa = rec.namaSiswa || String(rows[i][2] || namaLengkap || "");
+      rec.namaPenguji = rec.namaPenguji || String(rows[i][3] || "-");
+      rec.nilaiTahsin = rec.nilaiTahsin !== undefined ? rec.nilaiTahsin : (rows[i][4] || 0);
+      rec.catatanTahsin = rec.catatanTahsin || String(rows[i][5] || "-");
+      rec.nilaiTahfidz = rec.nilaiTahfidz !== undefined ? rec.nilaiTahfidz : (rows[i][6] || 0);
+      rec.juzDiuji = rec.juzDiuji || String(rows[i][7] || "Juz 30");
+      rec.catatanTahfidz = rec.catatanTahfidz || String(rows[i][8] || "-");
+      rec.nilaiKarakterAdab = rec.nilaiKarakterAdab !== undefined ? rec.nilaiKarakterAdab : (rows[i][9] || 0);
+      rec.catatanKarakterAdab = rec.catatanKarakterAdab || String(rows[i][10] || "-");
+      rec.nilaiAkademikDasar = rec.nilaiAkademikDasar !== undefined ? rec.nilaiAkademikDasar : (rows[i][11] || 0);
+      rec.catatanAkademikDasar = rec.catatanAkademikDasar || String(rows[i][12] || "-");
+      rec.totalSkor = rec.totalSkor !== undefined ? rec.totalSkor : (rows[i][13] || 0);
+      rec.rataRata = rec.rataRata !== undefined ? rec.rataRata : (rows[i][14] || 0);
+      rec.rekomendasi = rec.rekomendasi || String(rows[i][15] || "Diterima");
+      rec.catatanPenguji = rec.catatanPenguji || String(rows[i][16] || "-");
+      if (rows[i].length > 19 && rows[i][19] !== "") rec.nilaiMatematika = rows[i][19];
+      if (rows[i].length > 20 && rows[i][20] !== "") rec.nilaiIpa = rows[i][20];
+      if (rows[i].length > 21 && rows[i][21] !== "") rec.nilaiBahasaIndonesia = rows[i][21];
+      if (rows[i].length > 22 && rows[i][22] !== "") rec.nilaiBahasaInggris = rows[i][22];
+      if (rows[i].length > 23 && rows[i][23] !== "") rec.nilaiPsikotes = rows[i][23];
+      if (rows[i].length > 24 && rows[i][24] !== "") rec.catatanPsikotes = String(rows[i][24] || "-");
+      return rec;
+    }
+  }
+  return null;
+}
+
+function createBukuIndukPDFTemplate(item, wawancaraOrtu, observasiSiswa, settings, dateStr) {
+  var tpInfo = getSpmbAcademicYearInfo();
+  var tahunPelajaran = item.tahunPelajaran || tpInfo.academicYear;
+  var kepsekNama = (settings && settings.kepalaSekolahNama) || "ABU HARIPIN, M.Pd";
+  var kepsekNik = String((settings && settings.kepalaSekolahNik) || "03.13.01.13").replace(/^NIK[.:\s]*/i, "").trim();
+
+  function valStr(v, fallback) {
+    if (v === 0 || v === "0") return "0";
+    if (v !== undefined && v !== null) {
+      var s = String(v).trim();
+      if (s !== "" && s !== "-") return s;
+    }
+    return fallback !== undefined ? fallback : "-";
+  }
+
+  function valUnit(v, unit) {
+    var s = valStr(v, "-");
+    if (s === "-") return "-";
+    if (s.toLowerCase().indexOf(unit.toLowerCase()) !== -1) return s;
+    return s + " " + unit;
+  }
+
+  function numRow(no, label, value, isBold, isMono) {
+    var st = "padding:3.5px 4px;border-bottom:1px solid #f1f5f9;vertical-align:top;color:#0f172a;";
+    if (isBold) st += "font-weight:bold;";
+    if (isMono) st += "font-family:monospace;";
+    return '<tr>' +
+      '<td style="width:26px;padding:3.5px 2px;border-bottom:1px solid #f1f5f9;color:#64748b;font-weight:bold;vertical-align:top;">' + no + '.</td>' +
+      '<td style="width:235px;padding:3.5px 4px;border-bottom:1px solid #f1f5f9;color:#334155;font-weight:bold;vertical-align:top;">' + label + '</td>' +
+      '<td style="width:12px;padding:3.5px 2px;border-bottom:1px solid #f1f5f9;color:#94a3b8;font-weight:bold;vertical-align:top;">:</td>' +
+      '<td style="' + st + '">' + escapeHtmlVal(value) + '</td>' +
+      '</tr>';
+  }
+
+  function compactRow(no, label, value, isBold) {
+    var st = "padding:3px 3px;border-bottom:1px solid #f1f5f9;vertical-align:top;color:#1e293b;font-size:9.5px;";
+    if (isBold) st += "font-weight:bold;color:#0f172a;";
+    return '<tr>' +
+      '<td style="width:20px;padding:3px 2px;border-bottom:1px solid #f1f5f9;color:#94a3b8;font-weight:bold;vertical-align:top;font-size:9.5px;">' + no + '.</td>' +
+      '<td style="width:125px;padding:3px 3px;border-bottom:1px solid #f1f5f9;color:#475569;font-weight:600;vertical-align:top;font-size:9.5px;">' + label + '</td>' +
+      '<td style="width:8px;padding:3px 2px;border-bottom:1px solid #f1f5f9;color:#94a3b8;font-weight:bold;vertical-align:top;font-size:9.5px;">:</td>' +
+      '<td style="' + st + '">' + escapeHtmlVal(value) + '</td>' +
+      '</tr>';
+  }
+
+  function secBar(title, rangeText) {
+    return '<div style="background:#1e293b;color:#ffffff;padding:5px 10px;border-radius:4px;font-weight:bold;font-size:10px;text-transform:uppercase;margin-top:8px;margin-bottom:3px;">' +
+      '<span>' + title + '</span>' +
+      '<span style="float:right;color:#6ee7b7;font-family:monospace;font-size:9px;">' + rangeText + '</span>' +
+      '</div>';
+  }
+
+  var sec1Html =
+    numRow(1, "Nama Lengkap Calon Murid", valStr(item.namaLengkap), true, false) +
+    numRow(2, "Nama Panggilan", valStr(item.namaPanggilan), false, false) +
+    numRow(3, "Nomor Induk Siswa Nasional (NISN)", valStr(item.nisn), false, true) +
+    numRow(4, "Nomor Induk Kependudukan (NIK)", valStr(item.nik), false, true) +
+    numRow(5, "Jenis Kelamin", valStr(item.jenisKelamin), false, false) +
+    numRow(6, "Tempat Lahir", valStr(item.tempatLahir), false, false) +
+    numRow(7, "Tanggal Lahir", valStr(formatDateOnlyWib(item.tanggalLahir)), false, false) +
+    numRow(8, "Agama", valStr(item.agama, "Islam"), false, false) +
+    numRow(9, "Kewarganegaraan", valStr(item.kewarganegaraan, "Indonesia"), false, false) +
+    numRow(10, "Anak Nomor Ke", valStr(item.anakNomorKe, "1"), false, false) +
+    numRow(11, "Jumlah Saudara Kandung", valStr(item.jumlahSaudaraKandung, "0"), false, false) +
+    numRow(12, "Jumlah Saudara Tiri", valStr(item.jumlahSaudaraTiri, "0"), false, false) +
+    numRow(13, "Jumlah Saudara Angkat", valStr(item.jumlahSaudaraAngkat, "0"), false, false) +
+    numRow(14, "Bahasa Sehari-hari", valStr(item.bahasaSehariHari, "Bahasa Indonesia"), false, false) +
+    numRow(15, "Alamat Lengkap Tempat Tinggal", valStr(item.alamat), false, false) +
+    numRow(16, "Kelurahan / Desa", valStr(item.kelurahan), false, false) +
+    numRow(17, "Kecamatan", valStr(item.kecamatan), false, false) +
+    numRow(18, "Kota / Kabupaten", valStr(item.kotaKabupaten), false, false) +
+    numRow(19, "Nomor Telepon Rumah", valStr(item.nomorTelepon || item.nomorHandphone), false, true) +
+    numRow(20, "Nomor Handphone Murid / Orang Tua", valStr(item.nomorHandphone || item.nomorTelepon), false, true) +
+    numRow(21, "Bertempat Tinggal Pada", valStr(item.bertempatTinggalPada, "Orang Tua"), false, false) +
+    numRow(22, "Jarak Tempat Tinggal ke Sekolah (km)", valUnit(item.jarakKeSekolahKm, "km"), false, false) +
+    numRow(23, "Sarana Berangkat ke Sekolah", valStr(item.saranaBerangkatSekolah), false, false);
+
+  var sec2Html =
+    numRow(24, "Berat Badan (kg)", valUnit(item.beratBadanKg, "kg"), false, false) +
+    numRow(25, "Tinggi Badan (cm)", valUnit(item.tinggiBadanCm, "cm"), false, false) +
+    numRow(26, "Golongan Darah", valStr(item.golonganDarah), false, false) +
+    numRow(27, "Penyakit Berat yang Pernah Diderita", valStr(item.penyakitBerat), false, false) +
+    numRow(28, "Kelainan Jasmani / Kebutuhan Khusus", valStr(item.kelainanJasmani), false, false);
+
+  var sec3Html =
+    numRow(29, "Masuk Sekolah Ini Sebagai", valStr(item.masukSebagai, "Siswa Baru"), false, false) +
+    numRow(30, "Nama Asal Sekolah SD / MI", valStr(item.asalSekolah), true, false) +
+    numRow(31, "Nomor Ijazah SD / MI", valStr(item.nomorIjazah), false, true);
+
+  var sec4Html =
+    numRow(32, "Kegemaran Kesenian", valStr(item.kegemaranKesenian), false, false) +
+    numRow(33, "Kegemaran Olahraga", valStr(item.kegemaranOlahraga), false, false) +
+    numRow(34, "Kemasyarakatan / Organisasi", valStr(item.kegemaranOrganisasi), false, false) +
+    numRow(35, "Menerima Beasiswa (Tahun / Kelas / Dari)", valStr(item.menerimaBeasiswa), false, false) +
+    numRow(36, "Memenangkan Kejuaraan / Prestasi Lomba", valStr(item.memenangkanKejuaraan), false, false);
+
+  var ayahHtml =
+    compactRow(37, "Nama Lengkap", valStr(item.namaAyah), true) +
+    compactRow(38, "Tempat & Tanggal Lahir", valStr(item.tempatTanggalLahirAyah), false) +
+    compactRow(39, "Agama", valStr(item.agamaAyah, "Islam"), false) +
+    compactRow(40, "Kewarganegaraan", valStr(item.kewarganegaraanAyah, "Indonesia"), false) +
+    compactRow(41, "Pendidikan Terakhir", valStr(item.pendidikanAyah), false) +
+    compactRow(42, "Pekerjaan", valStr(item.pekerjaanAyah), false) +
+    compactRow(43, "Penghasilan per Bulan", valStr(item.penghasilanAyah), false) +
+    compactRow(44, "Alamat Rumah", valStr(item.alamatAyah), false) +
+    compactRow(45, "Nomor Telepon / HP", valStr(item.noHpAyah), true) +
+    compactRow(46, "E-mail", valStr(item.emailAyah), false) +
+    compactRow(47, "Status Perkawinan", valStr(item.statusPerkawinanAyah), false);
+
+  var ibuHtml =
+    compactRow(48, "Nama Lengkap", valStr(item.namaIbu), true) +
+    compactRow(49, "Tempat & Tanggal Lahir", valStr(item.tempatTanggalLahirIbu), false) +
+    compactRow(50, "Agama", valStr(item.agamaIbu, "Islam"), false) +
+    compactRow(51, "Kewarganegaraan", valStr(item.kewarganegaraanIbu, "Indonesia"), false) +
+    compactRow(52, "Pendidikan Terakhir", valStr(item.pendidikanIbu), false) +
+    compactRow(53, "Pekerjaan", valStr(item.pekerjaanIbu), false) +
+    compactRow(54, "Penghasilan per Bulan", valStr(item.penghasilanIbu), false) +
+    compactRow(55, "Alamat Rumah", valStr(item.alamatIbu), false) +
+    compactRow(56, "Nomor Telepon / HP", valStr(item.noHpIbu), true) +
+    compactRow(57, "E-mail", valStr(item.emailIbu), false) +
+    compactRow(58, "Status Perkawinan", valStr(item.statusPerkawinanIbu), false);
+
+  var waliCol1 =
+    compactRow(59, "Nama Lengkap", valStr(item.namaWali), true) +
+    compactRow(60, "Tempat & Tanggal Lahir", valStr(item.tempatTanggalLahirWali), false) +
+    compactRow(61, "Agama", valStr(item.agamaWali), false) +
+    compactRow(62, "Kewarganegaraan", valStr(item.kewarganegaraanWali), false) +
+    compactRow(63, "Pendidikan Terakhir", valStr(item.pendidikanWali), false);
+
+  var waliCol2 =
+    compactRow(64, "Pekerjaan", valStr(item.pekerjaanWali), false) +
+    compactRow(65, "Alamat Rumah", valStr(item.alamatWali), false) +
+    compactRow(66, "Nomor Telepon / HP", valStr(item.noHpWali), false) +
+    compactRow(67, "Status Hubungan dengan Murid", valStr(item.statusHubunganWali), false) +
+    compactRow("•", "Penghasilan Wali", valStr(item.penghasilanWali), false);
+
+  // Lampiran 1: Hasil Wawancara Orang Tua (Selalu disertakan sesuai preview)
+  var wTableHtml = "";
+  if (wawancaraOrtu && Array.isArray(wawancaraOrtu.jsonAnswers) && wawancaraOrtu.jsonAnswers.length > 0) {
+    var wRows = "";
+    for (var w = 0; w < wawancaraOrtu.jsonAnswers.length; w++) {
+      var ans = wawancaraOrtu.jsonAnswers[w];
+      if (!ans) continue;
+      var qUp = String(ans.question || "").toUpperCase();
+      if (qUp.indexOf("KESIMPULAN AKHIR") !== -1) continue;
+      if (qUp.indexOf("CATATAN KHUSUS") !== -1) {
+        if (!ans.newAnswer || !String(ans.newAnswer).trim()) continue;
+        wRows += '<tr><td colspan="3" style="background:#fffbeb;border:1px solid #cbd5e1;padding:6px 8px;font-size:9.5px;"><div style="font-weight:bold;color:#78350f;">📌 ' + escapeHtmlVal(ans.question) + '</div><div style="margin-top:3px;padding:5px;background:#ffffff;border:1px solid #fcd34d;border-radius:4px;">' + escapeHtmlVal(ans.newAnswer) + '</div></td></tr>';
+        continue;
+      }
+      if (ans.isHeader) {
+        wRows += '<tr><td colspan="3" style="background:#1e293b;color:#ffffff;font-weight:bold;text-align:center;padding:5px 8px;font-size:10px;">' + escapeHtmlVal(ans.question) + '</td></tr>';
+      } else {
+        wRows += '<tr>' +
+          '<td style="width:35%;padding:5px 6px;border:1px solid #cbd5e1;font-weight:600;font-size:9.5px;">' + escapeHtmlVal(ans.question) + '</td>' +
+          '<td style="width:30%;padding:5px 6px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;font-size:9.5px;">' + escapeHtmlVal(ans.refAnswer) + '</td>' +
+          '<td style="width:35%;padding:5px 6px;border:1px solid #cbd5e1;color:#0f172a;font-weight:600;font-size:9.5px;">' + escapeHtmlVal(ans.newAnswer) + '</td>' +
+          '</tr>';
+      }
+    }
+    wTableHtml = '<table class="rubrik"><thead><tr><th style="width:35%;text-align:center;">Pertanyaan / Topik</th><th style="width:30%;text-align:center;">Data Awal / Jawaban Ortu (Ref)</th><th style="width:35%;text-align:center;">Hasil Wawancara / Catatan</th></tr></thead><tbody>' + wRows + '</tbody></table>';
+  } else {
+    wTableHtml = '<div style="padding:12px;border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;font-size:10px;line-height:1.5;">' +
+      '<div style="font-weight:bold;color:#0f172a;margin-bottom:4px;">Ringkasan Hasil Wawancara Orang Tua (OTM):</div>' +
+      '<div>Orang tua / wali dari <b>' + escapeHtmlVal(item.namaLengkap) + '</b> (' + escapeHtmlVal(item.noPendaftaran) + ') telah mengikuti tahapan Wawancara Orang Tua Calon Murid Baru SMPIT Pondok Duta dan menyetujui seluruh komitmen pendidikan serta tata tertib sekolah.</div>' +
+      '</div>';
+  }
+
+  var lampiranWawancaraHtml =
+    '<div style="page-break-before:always;"></div>' +
+    '<div class="kop" style="border-bottom:3px double #064e3b;">' +
+    '<p class="kop-yayasan">YAYASAN PERGURUAN ISLAM PONDOK DUTA &bull; <span style="background:#064e3b;color:#fff;padding:2px 6px;border-radius:3px;font-size:8.5px;">LAMPIRAN 1 BUKU INDUK &bull; WAWANCARA ORTU</span></p>' +
+    '<p class="kop-sekolah">SMPIT PONDOK DUTA</p>' +
+    '<p class="kop-sub">Terakreditasi "A" (BAN-PDM) | NPSN: 20276180</p>' +
+    '<p class="kop-alamat">Perumahan Pondok Duta, Jl. Duta Plaza No. 1, Kel. Tugu, Kec. Cimanggis, Kota Depok, Jawa Barat 16451</p>' +
+    '</div>' +
+    '<div class="judul"><h3>HASIL WAWANCARA ORANG TUA MURID BARU (TP ' + escapeHtmlVal(tahunPelajaran) + ')</h3>' +
+    '<p>Tanggal Pelaksanaan Wawancara: ' + escapeHtmlVal((wawancaraOrtu && wawancaraOrtu.tanggalWawancara) || formatDateOnlyWib(item.tanggalDiterima) || dateStr) + '</p></div>' +
+    '<table class="info-table"><tr>' +
+    '<td style="width:50%;"><b>Nama Murid:</b> ' + escapeHtmlVal((wawancaraOrtu && wawancaraOrtu.namaSiswa) || item.namaLengkap) + '<br><b>Asal Sekolah:</b> ' + escapeHtmlVal((wawancaraOrtu && wawancaraOrtu.sekolahAsal) || item.asalSekolah) + '<br><b>Nama Ayah:</b> ' + escapeHtmlVal((wawancaraOrtu && wawancaraOrtu.namaAyah) || item.namaAyah) + '</td>' +
+    '<td style="width:50%;"><b>Nama Panggilan:</b> ' + escapeHtmlVal((wawancaraOrtu && wawancaraOrtu.namaPanggilan) || item.namaPanggilan) + '<br><b>Pewawancara:</b> ' + escapeHtmlVal((wawancaraOrtu && wawancaraOrtu.namaPewawancara) || "Tim Pewawancara OTM") + '<br><b>Nama Ibu:</b> ' + escapeHtmlVal((wawancaraOrtu && wawancaraOrtu.namaIbu) || item.namaIbu) + '</td>' +
+    '</tr></table>' +
+    wTableHtml +
+    '<table style="width:100%;margin-top:16px;text-align:center;font-size:10px;page-break-inside:avoid;"><tr>' +
+    '<td style="width:50%;vertical-align:bottom;">Mengetahui &amp; Menyetujui,<div style="height:48px;"></div><div style="font-weight:bold;border-top:1px solid #1e293b;display:inline-block;padding-top:3px;min-width:180px;">( ' + escapeHtmlVal((wawancaraOrtu && wawancaraOrtu.namaAyah) || item.namaAyah || item.namaIbu || "Orang Tua / Wali Murid") + ' )</div><div style="font-size:8.5px;color:#64748b;">Orang Tua / Wali</div></td>' +
+    '<td style="width:50%;vertical-align:bottom;">Depok, ' + escapeHtmlVal((wawancaraOrtu && wawancaraOrtu.tanggalWawancara) || formatDateOnlyWib(item.tanggalDiterima) || dateStr) + '<div style="height:48px;"></div><div style="font-weight:bold;border-top:1px solid #1e293b;display:inline-block;padding-top:3px;min-width:180px;">( ' + escapeHtmlVal((wawancaraOrtu && wawancaraOrtu.namaPewawancara) || "Tim Pewawancara OTM") + ' )</div><div style="font-size:8.5px;color:#64748b;">Pewawancara SPMB</div></td>' +
+    '</tr></table>';
+
+  // Lampiran 2: Lembar Observasi Murid (Selalu disertakan, termasuk 3 kartu berwarna IQ, Inklusi, Gaya Belajar)
+  var effectiveObs = observasiSiswa || {
+    noPendaftaran: item.noPendaftaran,
+    namaSiswa: item.namaLengkap,
+    asalSekolah: item.asalSekolah,
+    namaPenguji: "Tim Penguji TKM & Observasi",
+    tanggalObservasi: formatDateOnlyWib(item.tanggalDiterima) || dateStr,
+    nilaiTahsin: 0,
+    catatanTahsin: "-",
+    nilaiTahfidz: 0,
+    juzDiuji: "Juz 30",
+    catatanTahfidz: "-",
+    nilaiKarakterAdab: 0,
+    catatanKarakterAdab: "-",
+    nilaiAkademikDasar: 0,
+    catatanAkademikDasar: "-",
+    totalSkor: 0,
+    rataRata: 0,
+    rekomendasi: "Diterima",
+    catatanPenguji: "-"
+  };
+  var obsFull = createObservasiSiswaPDFTemplate(effectiveObs, dateStr);
+  var bodyMatch = obsFull.match(/<body>([\s\S]*)<\/body>/i);
+  var lampiranObservasiHtml = bodyMatch && bodyMatch[1]
+    ? ('<div style="page-break-before:always;"></div>' + bodyMatch[1])
+    : "";
+
+  var catatanKhususText = (item.catatanKhusus && item.catatanKhusus !== "-")
+    ? item.catatanKhusus
+    : "Murid terdaftar secara sah di Buku Induk Murid SMPIT Pondok Duta. Memenuhi seluruh persyaratan administrasi dan dinyatakan resmi diterima sebagai murid baru.";
+
+  return '<html><head><style>' +
+    '@page { size: 215mm 330mm; margin: 10mm; }' +
+    'body { font-family: Arial, Helvetica, sans-serif; padding: 12px 18px; font-size: 10px; color: #0f172a; }' +
+    '.kop { text-align: center; border-bottom: 3px double #0f172a; padding-bottom: 8px; margin-bottom: 10px; }' +
+    '.kop-yayasan { font-size: 10px; font-weight: bold; color: #475569; letter-spacing: 1px; margin: 0; }' +
+    '.kop-sekolah { font-size: 18px; font-weight: 900; color: #0f172a; margin: 2px 0; }' +
+    '.kop-sub { font-size: 9px; font-weight: bold; color: #334155; margin: 2px 0; }' +
+    '.kop-alamat { font-size: 8.5px; color: #475569; margin: 2px 0; }' +
+    '.kop-badge { display: inline-block; margin-top: 4px; padding: 3px 10px; background: #0f172a; color: #ffffff; font-size: 9.5px; font-weight: bold; border-radius: 4px; text-transform: uppercase; }' +
+    '.judul { text-align: center; margin-bottom: 10px; }' +
+    '.judul h3 { font-size: 13px; font-weight: 900; margin: 0; color: #0f172a; }' +
+    '.judul p { font-size: 9.5px; color: #475569; margin: 3px 0 0 0; font-weight: bold; }' +
+    '.info-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; }' +
+    '.info-table td { padding: 6px 8px; font-size: 9.5px; vertical-align: top; }' +
+    'table.num-table { width: 100%; border-collapse: collapse; }' +
+    'table.rubrik { width: 100%; border-collapse: collapse; margin-top: 6px; }' +
+    'table.rubrik th { background: #e2e8f0; border: 1px solid #94a3b8; padding: 5px 7px; font-size: 9.5px; }' +
+    'table.rubrik td { border: 1px solid #cbd5e1; padding: 5px 7px; font-size: 9.5px; vertical-align: top; }' +
+    '.card-box { border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 8px; padding: 8px 10px; }' +
+    '.card-title { font-weight: bold; font-size: 10px; color: #0f172a; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; margin-bottom: 4px; }' +
+    '.footer { margin-top: 8px; border-top: 1px solid #e2e8f0; padding-top: 4px; font-size: 8.5px; color: #94a3b8; text-align: right; }' +
+    '</style></head><body>' +
+    // HALAMAN 1: BUKU INDUK LEMBAR 1 (ITEM 1 S/D 36)
+    '<div class="kop">' +
+    '<p class="kop-yayasan">YAYASAN PERGURUAN ISLAM PONDOK DUTA</p>' +
+    '<p class="kop-sekolah">SMPIT PONDOK DUTA</p>' +
+    '<p class="kop-sub"><span style="color:#065f46;">Terakreditasi "A" BAN-PDM</span> | NPSN: 20276180 | Perumahan Pondok Duta, Jl. Duta Plaza No. 1, Kel. Tugu, Kec. Cimanggis, Kota Depok 16451</p>' +
+    '<div class="kop-badge">LEMBAR DATA BUKU INDUK MURID LENGKAP (TP ' + escapeHtmlVal(tahunPelajaran) + ')</div>' +
+    '</div>' +
+    '<table class="info-table"><tr>' +
+    '<td><span style="font-size:8px;color:#64748b;display:block;font-weight:bold;">NO. URUT INDUK:</span><b>' + escapeHtmlVal(item.noUrut || 1) + '</b></td>' +
+    '<td><span style="font-size:8px;color:#64748b;display:block;font-weight:bold;">NOMOR INDUK (NIS):</span><b style="color:#065f46;">' + escapeHtmlVal(valStr(item.nis)) + '</b></td>' +
+    '<td><span style="font-size:8px;color:#64748b;display:block;font-weight:bold;">NISN:</span><b>' + escapeHtmlVal(valStr(item.nisn)) + '</b></td>' +
+    '<td><span style="font-size:8px;color:#64748b;display:block;font-weight:bold;">NIK MURID:</span><b>' + escapeHtmlVal(valStr(item.nik)) + '</b></td>' +
+    '<td><span style="font-size:8px;color:#64748b;display:block;font-weight:bold;">NO. PENDAFTARAN:</span><b>' + escapeHtmlVal(valStr(item.noPendaftaran)) + '</b></td>' +
+    '<td><span style="font-size:8px;color:#64748b;display:block;font-weight:bold;">TGL DITERIMA:</span><b>' + escapeHtmlVal(valStr(formatDateOnlyWib(item.tanggalDiterima) || dateStr)) + '</b></td>' +
+    '</tr></table>' +
+    secBar("A. DATA PERSONAL & TEMPAT TINGGAL MURID", "Nomor 1 s/d 23") +
+    '<table class="num-table"><tbody>' + sec1Html + '</tbody></table>' +
+    secBar("B. DATA KESEHATAN & FISIK JASMANI MURID", "Nomor 24 s/d 28") +
+    '<table class="num-table"><tbody>' + sec2Html + '</tbody></table>' +
+    secBar("C. DATA ASAL SEKOLAH SEBELUMNYA (SD / MI)", "Nomor 29 s/d 31") +
+    '<table class="num-table"><tbody>' + sec3Html + '</tbody></table>' +
+    secBar("D. DATA KEGEMARAN (HOBI), BEASISWA & PRESTASI MURID", "Nomor 32 s/d 36") +
+    '<table class="num-table"><tbody>' + sec4Html + '</tbody></table>' +
+    '<div class="footer">Buku Induk Lembar 1 dari 2 (Item 1 s/d 36) &bull; Dokumen Resmi Buku Induk Siswa SMPIT Pondok Duta</div>' +
+    // HALAMAN 2: BUKU INDUK LEMBAR 2 (ITEM 37 S/D 67)
+    '<div style="page-break-before:always;"></div>' +
+    '<table style="width:100%;border-bottom:2px solid #0f172a;padding-bottom:6px;margin-bottom:8px;"><tr>' +
+    '<td><div style="font-size:9px;font-weight:bold;color:#64748b;">BUKU INDUK SISWA &bull; SMPIT PONDOK DUTA DEPOK</div><div style="font-size:13px;font-weight:900;color:#0f172a;">' + escapeHtmlVal(valStr(item.namaLengkap)) + ' <span style="color:#047857;font-family:monospace;">(' + escapeHtmlVal(valStr(item.nis, item.noPendaftaran)) + ')</span></div></td>' +
+    '<td style="text-align:right;"><span style="background:#f1f5f9;padding:4px 8px;border-radius:4px;font-family:monospace;font-size:9px;font-weight:bold;color:#475569;">Buku Induk (Lembar 2 &bull; Item 37 s/d 67)</span></td>' +
+    '</tr></table>' +
+    secBar("E. KETERANGAN LENGKAP ORANG TUA KANDUNG & WALI MURID", "Nomor 37 s/d 67") +
+    '<table style="width:100%;border-collapse:separate;border-spacing:8px;"><tr>' +
+    '<td style="width:50%;vertical-align:top;" class="card-box"><div class="card-title">1. DATA AYAH KANDUNG <span style="float:right;color:#64748b;font-weight:normal;font-family:monospace;">No. 37–47</span></div><table style="width:100%;border-collapse:collapse;"><tbody>' + ayahHtml + '</tbody></table></td>' +
+    '<td style="width:50%;vertical-align:top;" class="card-box"><div class="card-title">2. DATA IBU KANDUNG <span style="float:right;color:#64748b;font-weight:normal;font-family:monospace;">No. 48–58</span></div><table style="width:100%;border-collapse:collapse;"><tbody>' + ibuHtml + '</tbody></table></td>' +
+    '</tr></table>' +
+    '<div class="card-box" style="margin:4px 8px 8px 8px;"><div class="card-title">3. DATA WALI CALON MURID (DIISI JIKA TINGGAL BERSAMA WALI) <span style="float:right;color:#64748b;font-weight:normal;font-family:monospace;">No. 59–67</span></div>' +
+    '<table style="width:100%;border-collapse:collapse;"><tr><td style="width:50%;vertical-align:top;padding-right:8px;"><table style="width:100%;border-collapse:collapse;"><tbody>' + waliCol1 + '</tbody></table></td><td style="width:50%;vertical-align:top;padding-left:8px;"><table style="width:100%;border-collapse:collapse;"><tbody>' + waliCol2 + '</tbody></table></td></tr></table></div>' +
+    secBar("F. CATATAN KHUSUS & KETERANGAN LAINNYA", "") +
+    '<div class="card-box" style="margin-top:4px;font-size:10px;color:#334155;line-height:1.5;">' + escapeHtmlVal(catatanKhususText) + '</div>' +
+    '<table style="width:100%;margin-top:14px;border-top:2px solid #0f172a;padding-top:12px;page-break-inside:avoid;"><tr>' +
+    '<td style="width:30%;vertical-align:bottom;"><div style="width:85px;height:110px;border:2px dashed #94a3b8;border-radius:8px;text-align:center;padding-top:32px;background:#f8fafc;color:#64748b;font-size:9px;"><b>Pas Foto<br>3 x 4 cm</b><br><span style="font-size:8px;">Warna</span></div></td>' +
+    '<td style="width:70%;text-align:right;vertical-align:bottom;"><div style="display:inline-block;text-align:center;min-width:220px;">' +
+    '<div>Depok, ' + escapeHtmlVal(formatDateOnlyWib(item.tanggalDiterima) || dateStr) + '</div>' +
+    '<div style="font-weight:bold;color:#475569;margin-top:2px;">Kepala Sekolah SMPIT Pondok Duta,</div>' +
+    '<div style="height:56px;"></div>' +
+    '<div style="font-weight:bold;text-decoration:underline;font-size:11.5px;color:#0f172a;">' + escapeHtmlVal(kepsekNama) + '</div>' +
+    '<div style="font-family:monospace;font-size:9.5px;font-weight:bold;color:#334155;">NIK. ' + escapeHtmlVal(kepsekNik) + '</div>' +
+    '</div></td></tr></table>' +
+    '<div class="footer">Buku Induk Lembar 2 dari 2 (Item 37 s/d 67) &bull; Dokumen Resmi Buku Induk Siswa SMPIT Pondok Duta</div>' +
+    lampiranWawancaraHtml +
+    lampiranObservasiHtml +
+    '</body></html>';
+}
+
+/**
+ * Membuat & menyimpan file PDF Buku Induk Murid ke Google Drive:
+ * [Folder Utama] / [Tahun Ajaran mis. 2728] / Data Induk / Buku_Induk_Siswa_[NIS_atau_NoPend]_[Nama].pdf
+ * lalu otomatis menulis link PDF-nya ke kolom "Link PDF Buku Induk" pada Sheet "Data Induk Sekolah".
+ */
+function generateAndSaveBukuIndukPdf(indukItem, options) {
+  setupSheets();
+  var opts = options || {};
+  var item = indukItem || {};
+  var noPend = String(item.noPendaftaran || "").trim();
+  if (!noPend) {
+    return { success: false, message: "Nomor Pendaftaran murid tidak ditemukan untuk membuat PDF Buku Induk." };
+  }
+
+  // Lengkapi data dari Sheet Data Induk Sekolah bila item yang dikirim hanya sebagian
+  if (!item.namaLengkap) {
+    var allInduk = getDataIndukFromSheet();
+    for (var k = 0; k < allInduk.length; k++) {
+      if (String(allInduk[k].noPendaftaran || "").trim().toUpperCase() === noPend.toUpperCase()) {
+        item = allInduk[k];
+        break;
+      }
+    }
+  }
+
+  var currentSettings = getSettingsFromSheet();
+  var rootFolderUrl = normalizeDriveFolderUrl(opts.driveFolderUrl || currentSettings.driveFolderUrl);
+  var menuFolder = opts.menuFolder || "Data Induk";
+  var safeNisOrNo = String(item.nis || noPend || "PD").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
+  var safeNoPend = noPend.replace(/[^a-zA-Z0-9_-]/g, "_");
+  var safeNama = String(item.namaLengkap || "Murid").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
+  var pdfName = "Buku_Induk_Siswa_" + safeNisOrNo + "_" + safeNama + ".pdf";
+  var altOldPdfName = "Buku_Induk_Siswa_" + safeNoPend + "_" + safeNama + ".pdf";
+  var dateStr = Utilities.formatDate(new Date(), "Asia/Jakarta", "dd-MM-yyyy");
+
+  var pdfUrl = "";
+  var savedFileId = "";
+  var folderPath = "";
+
+  try {
+    var targetInfo = resolveTargetDriveFolder(rootFolderUrl, menuFolder, pdfName);
+    var folder = targetInfo.folder;
+    folderPath = targetInfo.folderPath;
+
+    // Bersihkan file versi lama agar tidak menumpuk duplikat
+    try {
+      var namesToClean = [pdfName];
+      if (altOldPdfName !== pdfName) namesToClean.push(altOldPdfName);
+      for (var c = 0; c < namesToClean.length; c++) {
+        var existingFiles = folder.getFilesByName(namesToClean[c]);
+        while (existingFiles.hasNext()) {
+          existingFiles.next().setTrashed(true);
+        }
+      }
+    } catch (cleanErr) {}
+
+    var savedFile = null;
+    if (opts.pdfBase64 && typeof opts.pdfBase64 === "string" && opts.pdfBase64.length > 100) {
+      var b64Parts = opts.pdfBase64.split(",");
+      var rawB64 = b64Parts.length > 1 ? b64Parts[1] : b64Parts[0];
+      var pdfBytes = Utilities.base64Decode(rawB64);
+      var clientBlob = Utilities.newBlob(pdfBytes, MimeType.PDF, pdfName);
+      savedFile = folder.createFile(clientBlob);
+    } else {
+      var wawancaraOrtu = findWawancaraOrtuRecordForStudent(noPend, item.namaLengkap);
+      var observasiSiswa = findObservasiSiswaRecordForStudent(noPend, item.namaLengkap);
+      var htmlBody = createBukuIndukPDFTemplate(item, wawancaraOrtu, observasiSiswa, currentSettings, dateStr);
+      var pdfBlob = Utilities.newBlob(htmlBody, MimeType.HTML, pdfName + ".html").getAs(MimeType.PDF).setName(pdfName);
+      savedFile = folder.createFile(pdfBlob);
+    }
+
+    if (savedFile) {
+      savedFileId = savedFile.getId();
+      pdfUrl = "https://drive.google.com/file/d/" + savedFileId + "/view";
+      try {
+        savedFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      } catch (shareErr) {}
+    }
+  } catch (driveErr) {
+    return {
+      success: false,
+      message: "Gagal menyimpan PDF Buku Induk ke Google Drive: " + driveErr.toString()
+    };
+  }
+
+  // Simpan otomatis link PDF ke Kolom 73 ("Link PDF Buku Induk") di Sheet "Data Induk Sekolah"
+  if (pdfUrl) {
+    var ss = getSpreadsheet();
+    var sheet = ss.getSheetByName(SHEET_DATA_INDUK);
+    if (sheet && sheet.getLastRow() >= 2) {
+      var lastRow = sheet.getLastRow();
+      var noPendCol = sheet.getRange(2, 5, lastRow - 1, 1).getValues();
+      for (var r = 0; r < noPendCol.length; r++) {
+        if (String(noPendCol[r][0] || "").trim().toUpperCase() === noPend.toUpperCase()) {
+          sheet.getRange(2 + r, 73).setValue(pdfUrl);
+          sheet.getRange(2 + r, 72).setValue(formatDateTimeWib(new Date()));
+          break;
+        }
+      }
+      SpreadsheetApp.flush();
+    }
+  }
+
+  return {
+    success: Boolean(pdfUrl),
+    pdfUrl: pdfUrl,
+    fileId: savedFileId,
+    fileName: pdfName,
+    folderPath: folderPath,
+    message: pdfUrl
+      ? ("PDF Buku Induk berhasil disimpan ke Folder Drive (" + folderPath + ") dan link tercatat di Sheet 'Data Induk Sekolah'!")
+      : "Gagal membuat file PDF Buku Induk."
+  };
+}
+
 /**
  * Konversi objek DataIndukSiswa menjadi baris data murni (Array tanpa JSON)
- * untuk disimpan ke Sheet "Data Induk Sekolah".
+ * untuk disimpan ke Sheet "Data Induk Sekolah" (73 Kolom termasuk Link PDF Buku Induk).
  */
 function buildDataIndukRow(item, index) {
+  var tpInfo = getSpmbAcademicYearInfo();
   return [
     item.noUrut || (index !== undefined ? index + 1 : 1),
     item.nis || "-",
@@ -1602,44 +2263,198 @@ function buildDataIndukRow(item, index) {
     item.noHpWali || "-",
     item.statusHubunganWali || "-",
     item.statusKelulusan || "LULUS",
-    item.tahunPelajaran || "2027/2028",
+    item.tahunPelajaran || tpInfo.academicYear,
     formatDateOnlyWib(item.tanggalDiterima || new Date()),
     item.catatanKhusus || "-",
-    formatDateTimeWib(item.updatedAt)
+    formatDateTimeWib(item.updatedAt),
+    item.linkPdfBukuInduk || ""
   ];
 }
 
 /**
- * Menyimpan kumpulan data siswa lulus ke Sheet "Data Induk Sekolah" (Kolom lengkap tanpa JSON).
+ * Menyimpan kumpulan data siswa lulus ke Sheet "Data Induk Sekolah" (73 Kolom tanpa JSON)
+ * serta otomatis menyimpan PDF Buku Induk ke Google Drive ([Tahun Ajaran]/Data Induk) dan menautkan link-nya di Sheet.
  */
 function saveBatchDataIndukToSheet(payload) {
   setupSheets();
   const ss = getSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_DATA_INDUK);
   const items = Array.isArray(payload.dataIndukList) ? payload.dataIndukList : (payload.data ? [payload.data] : []);
+  const shouldReplaceAll = Boolean(payload.replaceAll);
+
+  // Simpan peta Link PDF yang sudah ada di Sheet agar tidak pernah hilang saat update data biasa
+  const existingPdfMap = {};
+  const lastRowExisting = sheet.getLastRow();
+  if (lastRowExisting >= 2) {
+    const existingColsRead = Math.max(73, sheet.getLastColumn());
+    const existingRows = sheet.getRange(2, 1, lastRowExisting - 1, existingColsRead).getValues();
+    for (let e = 0; e < existingRows.length; e++) {
+      const eKey = String(existingRows[e][4] || "").trim().toUpperCase();
+      const eLink = String(existingRows[e][72] || "").trim();
+      if (eKey && eLink && eLink.indexOf("drive.google.com") !== -1) {
+        existingPdfMap[eKey] = eLink;
+      }
+    }
+  }
+
+  if (shouldReplaceAll) {
+    const keepKeys = {};
+    for (let k = 0; k < items.length; k++) {
+      const noKey = String((items[k] && items[k].noPendaftaran) || "").trim().toUpperCase();
+      if (noKey) keepKeys[noKey] = true;
+    }
+
+    const lastRowBefore = sheet.getLastRow();
+    if (lastRowBefore >= 2) {
+      if (items.length === 0) {
+        sheet.deleteRows(2, lastRowBefore - 1);
+      } else {
+        const existingCols = Math.max(5, sheet.getLastColumn());
+        const existingData = sheet.getRange(2, 1, lastRowBefore - 1, existingCols).getValues();
+        for (let r = existingData.length - 1; r >= 0; r--) {
+          const rowKey = String(existingData[r][4] || "").trim().toUpperCase();
+          if (!rowKey || !keepKeys[rowKey]) {
+            sheet.deleteRow(2 + r);
+          }
+        }
+      }
+    }
+  }
+
+  const targetPdfNosSet = {};
+  if (Array.isArray(payload.generatePdfForNos)) {
+    for (let g = 0; g < payload.generatePdfForNos.length; g++) {
+      const gKey = String(payload.generatePdfForNos[g] || "").trim().toUpperCase();
+      if (gKey) targetPdfNosSet[gKey] = true;
+    }
+  }
+  const shouldGenerateMissing = Boolean(payload.generateMissingPdfs);
+  const shouldGenerateAll = Boolean(payload.autoGeneratePdf);
+
+  const pdfLinksMap = {};
+  let pdfGeneratedCount = 0;
+  let lastFolderPath = getSpmbAcademicYearInfo().folderCode + "/Data Induk";
 
   let updatedCount = 0;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const key = item.noPendaftaran;
     if (!key) continue;
+    const keyUpper = String(key).trim().toUpperCase();
+
+    // Pertahankan link PDF yang sudah ada bila item masuk tidak membawa link baru
+    if (!item.linkPdfBukuInduk && existingPdfMap[keyUpper]) {
+      item.linkPdfBukuInduk = existingPdfMap[keyUpper];
+    }
+
     const rowValues = buildDataIndukRow(item, i);
     // Kolom kunci adalah Index 4 (No Pendaftaran)
     upsertRowByKey(sheet, 4, key, rowValues, 2);
     updatedCount++;
+
+    if (item.linkPdfBukuInduk) {
+      pdfLinksMap[keyUpper] = item.linkPdfBukuInduk;
+    }
+
+    const needsPdf =
+      Boolean(targetPdfNosSet[keyUpper]) ||
+      shouldGenerateAll ||
+      (shouldGenerateMissing && !item.linkPdfBukuInduk);
+
+    if (needsPdf) {
+      try {
+        const pdfRes = generateAndSaveBukuIndukPdf(item, {
+          driveFolderUrl: payload.driveFolderUrl || "",
+          menuFolder: payload.menuFolder || "Data Induk"
+        });
+        if (pdfRes && pdfRes.success && pdfRes.pdfUrl) {
+          pdfLinksMap[keyUpper] = pdfRes.pdfUrl;
+          pdfGeneratedCount++;
+          if (pdfRes.folderPath) lastFolderPath = pdfRes.folderPath;
+        }
+      } catch (pdfErr) {}
+    }
   }
+
+  // Rapikan ulang penomoran Kolom 1 (No Urut)
+  const finalLastRow = sheet.getLastRow();
+  if (finalLastRow >= 2) {
+    const renumberCol = [];
+    for (let n = 1; n <= finalLastRow - 1; n++) {
+      renumberCol.push([n]);
+    }
+    sheet.getRange(2, 1, renumberCol.length, 1).setValues(renumberCol);
+  }
+  SpreadsheetApp.flush();
 
   return {
     success: true,
     count: updatedCount,
-    message: "Berhasil menyimpan " + updatedCount + " data siswa ke Sheet 'Data Induk Sekolah' tanpa JSON!"
+    pdfGeneratedCount: pdfGeneratedCount,
+    pdfLinksMap: pdfLinksMap,
+    folderPath: lastFolderPath,
+    message: pdfGeneratedCount > 0
+      ? ("Berhasil menyinkronkan " + updatedCount + " data siswa ke Sheet 'Data Induk Sekolah' & menyimpan " + pdfGeneratedCount + " PDF Buku Induk ke Folder Drive (" + lastFolderPath + ")!")
+      : ("Berhasil menyinkronkan " + updatedCount + " data siswa ke Sheet 'Data Induk Sekolah' tanpa JSON!")
   };
 }
 
 /**
- * Memperbarui Nomor Induk Siswa (NIS / NISS) langsung di Sheet "Data Induk Sekolah".
+ * Menghapus baris siswa secara permanen dari Sheet "Data Induk Sekolah" berdasarkan No Pendaftaran,
+ * lalu merapikan ulang kolom No Urut secara otomatis.
  */
-function updateStudentNisInSheet(noPendaftaran, nis) {
+function deleteDataIndukFromSheet(noPendaftaran) {
+  setupSheets();
+  const ss = getSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_DATA_INDUK);
+  const targetKey = String(noPendaftaran || "").trim().toUpperCase();
+  if (!targetKey) {
+    return { success: false, message: "Nomor Pendaftaran wajib diisi untuk menghapus Data Induk." };
+  }
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) {
+    return { success: true, deletedCount: 0, message: "Sheet Data Induk Sekolah sudah kosong." };
+  }
+
+  const existingCols = Math.max(5, sheet.getLastColumn());
+  const data = sheet.getRange(2, 1, lastRow - 1, existingCols).getValues();
+  let deletedCount = 0;
+
+  // Hapus dari baris paling bawah ke atas agar indeks baris tidak bergeser
+  for (let i = data.length - 1; i >= 0; i--) {
+    const rowNoPend = String(data[i][4] || "").trim().toUpperCase();
+    if (rowNoPend === targetKey) {
+      sheet.deleteRow(2 + i);
+      deletedCount++;
+    }
+  }
+
+  // Rapikan ulang penomoran Kolom 1 (No Urut) pada sisa data
+  const newLastRow = sheet.getLastRow();
+  if (newLastRow >= 2) {
+    const renumberCol = [];
+    for (let n = 1; n <= newLastRow - 1; n++) {
+      renumberCol.push([n]);
+    }
+    sheet.getRange(2, 1, renumberCol.length, 1).setValues(renumberCol);
+  }
+  SpreadsheetApp.flush();
+
+  return {
+    success: true,
+    deletedCount: deletedCount,
+    message: deletedCount > 0
+      ? ("Data murid (" + noPendaftaran + ") berhasil dihapus secara permanen dari Sheet 'Data Induk Sekolah'!")
+      : ("Data murid (" + noPendaftaran + ") sudah tidak ditemukan di Sheet 'Data Induk Sekolah'.")
+  };
+}
+
+/**
+ * Memperbarui Nomor Induk Siswa (NIS / NISS) langsung di Sheet "Data Induk Sekolah"
+ * serta memperbarui file PDF Buku Induk di Google Drive agar memuat NIS terbaru.
+ */
+function updateStudentNisInSheet(noPendaftaran, nis, driveFolderUrl, pdfBase64) {
   setupSheets();
   const ss = getSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_DATA_INDUK);
@@ -1648,16 +2463,36 @@ function updateStudentNisInSheet(noPendaftaran, nis) {
     return { success: false, message: "Sheet Data Induk Sekolah masih kosong." };
   }
 
-  const data = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+  const data = sheet.getRange(2, 1, lastRow - 1, Math.max(73, sheet.getLastColumn())).getValues();
   for (let i = 0; i < data.length; i++) {
     // Index 4 adalah No Pendaftaran
     if (String(data[i][4]).trim().toUpperCase() === String(noPendaftaran).trim().toUpperCase()) {
       const targetRow = 2 + i;
       sheet.getRange(targetRow, 2).setValue(String(nis).trim()); // Kolom 2: NIS / NISS
-      sheet.getRange(targetRow, sheet.getLastColumn()).setValue(formatDateTimeWib(new Date())); // Kolom Terakhir: Updated At
+      sheet.getRange(targetRow, 72).setValue(formatDateTimeWib(new Date())); // Kolom 72: Updated At (tidak menimpa Kolom 73 Link PDF)
+      SpreadsheetApp.flush();
+
+      var refreshedPdfUrl = String(data[i][72] || "").trim();
+      var folderPath = "";
+      if ((pdfBase64 && String(pdfBase64).length > 100) || !refreshedPdfUrl) {
+        try {
+          var pdfRes = generateAndSaveBukuIndukPdf({ noPendaftaran: String(data[i][4]).trim() }, {
+            driveFolderUrl: driveFolderUrl || "",
+            menuFolder: "Data Induk",
+            pdfBase64: pdfBase64 || ""
+          });
+          if (pdfRes && pdfRes.success && pdfRes.pdfUrl) {
+            refreshedPdfUrl = pdfRes.pdfUrl;
+            folderPath = pdfRes.folderPath || "";
+          }
+        } catch (pdfErr) {}
+      }
+
       return {
         success: true,
-        message: "NIS " + nis + " untuk siswa " + data[i][5] + " (" + noPendaftaran + ") berhasil disimpan di Sheet 'Data Induk Sekolah'!"
+        pdfUrl: refreshedPdfUrl,
+        folderPath: folderPath,
+        message: "NIS " + nis + " untuk siswa " + data[i][5] + " (" + noPendaftaran + ") berhasil disimpan di Sheet 'Data Induk Sekolah' & PDF Buku Induk diperbarui!"
       };
     }
   }
@@ -1677,6 +2512,7 @@ function getDataIndukFromSheet() {
   const result = [];
   if (!sheet || sheet.getLastRow() < 2) return result;
 
+  const tpInfo = getSpmbAcademicYearInfo();
   const rows = sheet.getDataRange().getValues();
   const seenInduk = {};
   for (let i = 1; i < rows.length; i++) {
@@ -1757,10 +2593,11 @@ function getDataIndukFromSheet() {
         noHpWali: String(r[65] || "-"),
         statusHubunganWali: String(r[66] || "-"),
         statusKelulusan: String(r[67] || "LULUS"),
-        tahunPelajaran: String(r[68] || "2027/2028"),
+        tahunPelajaran: String(r[68] || tpInfo.academicYear),
         tanggalDiterima: formatDateOnlyWib(r[69] || ""),
         catatanKhusus: String(r[70] || "-"),
-        updatedAt: r[71] ? formatDateTimeWib(r[71]) : ""
+        updatedAt: r[71] ? formatDateTimeWib(r[71]) : "",
+        linkPdfBukuInduk: String(r[72] || "").trim()
       });
     }
   }
@@ -1815,12 +2652,15 @@ function upsertWawancaraSiswaToSheet(data) {
     data.noPendaftaran || "",
     data.namaLengkap || "",
     data.asalSekolah || "",
-    data.motivasiMasuk || "",
-    data.targetHafalan || "",
-    safeJsonRecordString(data)
+    data.motivasiMasuk || data.motivasiMasukSMPIT || "",
+    data.targetHafalan || data.jumlahJuzHafalan || "",
+    safeJsonRecordString(data),
+    data.jadwalTpaAktif ? "AKTIF" : "TERKUNCI",
+    data.jadwalTpaWaktuBuka ? formatDateTimeWib(data.jadwalTpaWaktuBuka) : "",
+    data.jadwalTpaWaktuTutup ? formatDateTimeWib(data.jadwalTpaWaktuTutup) : ""
   ], 2);
 
-  return { success: true, message: "Data wawancara siswa berhasil disimpan ke Spreadsheet." };
+  return { success: true, message: "Data wawancara siswa & jadwal TPA berhasil disimpan ke Spreadsheet." };
 }
 
 function formatStatusPengumumanCell(val) {
@@ -2029,6 +2869,11 @@ function syncAllLocalToSheet(payload) {
   if (Array.isArray(payload.observasiList)) {
     const obsSheet = ss.getSheetByName(SHEET_SISWA_OBS);
     payload.observasiList.forEach(function(obs) {
+      var nMtk = obs.nilaiMatematika !== undefined && obs.nilaiMatematika !== null ? obs.nilaiMatematika : (obs.rincianAkademik && obs.rincianAkademik.matematika !== undefined ? obs.rincianAkademik.matematika : "");
+      var nIpa = obs.nilaiIpa !== undefined && obs.nilaiIpa !== null ? obs.nilaiIpa : (obs.rincianAkademik && obs.rincianAkademik.ipa !== undefined ? obs.rincianAkademik.ipa : "");
+      var nBindo = obs.nilaiBahasaIndonesia !== undefined && obs.nilaiBahasaIndonesia !== null ? obs.nilaiBahasaIndonesia : (obs.rincianAkademik && obs.rincianAkademik.bahasaIndonesia !== undefined ? obs.rincianAkademik.bahasaIndonesia : "");
+      var nBing = obs.nilaiBahasaInggris !== undefined && obs.nilaiBahasaInggris !== null ? obs.nilaiBahasaInggris : (obs.rincianAkademik && obs.rincianAkademik.bahasaInggris !== undefined ? obs.rincianAkademik.bahasaInggris : "");
+      var cleanPdfUrl = (obs.pdfUrl && String(obs.pdfUrl).indexOf("/spreadsheets/") === -1 && String(obs.pdfUrl).indexOf("/folders/") === -1) ? obs.pdfUrl : "";
       upsertRowByKey(obsSheet, 1, obs.noPendaftaran, [
         formatDateTimeWib(obs.createdAt),
         obs.noPendaftaran || "",
@@ -2047,8 +2892,14 @@ function syncAllLocalToSheet(payload) {
         obs.rataRata || 0,
         obs.rekomendasi || "Diterima",
         obs.catatanPenguji || "",
-        obs.pdfUrl || "",
-        safeJsonRecordString(obs)
+        cleanPdfUrl,
+        safeJsonRecordString(obs),
+        nMtk,
+        nIpa,
+        nBindo,
+        nBing,
+        obs.nilaiPsikotes !== undefined && obs.nilaiPsikotes !== null ? obs.nilaiPsikotes : "",
+        obs.catatanPsikotes || ""
       ], 2);
     });
   }
@@ -2362,6 +3213,13 @@ function getAllDatabaseData() {
           obsObj = JSON.parse(jsonStr);
         } catch (e) {}
       }
+      var colMtk = rows[i].length > 19 && rows[i][19] !== "" && rows[i][19] !== null ? Number(rows[i][19]) : undefined;
+      var colIpa = rows[i].length > 20 && rows[i][20] !== "" && rows[i][20] !== null ? Number(rows[i][20]) : undefined;
+      var colBindo = rows[i].length > 21 && rows[i][21] !== "" && rows[i][21] !== null ? Number(rows[i][21]) : undefined;
+      var colBing = rows[i].length > 22 && rows[i][22] !== "" && rows[i][22] !== null ? Number(rows[i][22]) : undefined;
+      var colPsikotes = rows[i].length > 23 && rows[i][23] !== "" && rows[i][23] !== null ? Number(rows[i][23]) : undefined;
+      var colCatatanPsikotes = rows[i].length > 24 && rows[i][24] ? String(rows[i][24]).trim() : "";
+
       if (!obsObj) {
         var nTahsin = rows[i][4] !== "" ? Number(rows[i][4]) : "";
         var nTahfidz = rows[i][6] !== "" ? Number(rows[i][6]) : "";
@@ -2380,12 +3238,28 @@ function getAllDatabaseData() {
           catatanKarakterAdab: String(rows[i][10] || "").trim(),
           nilaiAkademikDasar: nAkademik,
           catatanAkademikDasar: String(rows[i][12] || "").trim(),
+          nilaiMatematika: colMtk,
+          nilaiIpa: colIpa,
+          nilaiBahasaIndonesia: colBindo,
+          nilaiBahasaInggris: colBing,
+          nilaiPsikotes: colPsikotes,
+          catatanPsikotes: colCatatanPsikotes,
           totalSkor: Number(rows[i][13] || 0),
           rataRata: Number(rows[i][14] || 0),
           rekomendasi: String(rows[i][15] || "").trim(),
           catatanPenguji: String(rows[i][16] || "").trim(),
           pdfUrl: String(rows[i][17] || "").trim()
         };
+      } else {
+        if (rows[i][17] && String(rows[i][17]).indexOf("drive.google.com/file/d/") !== -1) {
+          obsObj.pdfUrl = String(rows[i][17]).trim();
+        }
+        if (obsObj.nilaiMatematika === undefined && colMtk !== undefined) obsObj.nilaiMatematika = colMtk;
+        if (obsObj.nilaiIpa === undefined && colIpa !== undefined) obsObj.nilaiIpa = colIpa;
+        if (obsObj.nilaiBahasaIndonesia === undefined && colBindo !== undefined) obsObj.nilaiBahasaIndonesia = colBindo;
+        if (obsObj.nilaiBahasaInggris === undefined && colBing !== undefined) obsObj.nilaiBahasaInggris = colBing;
+        if (obsObj.nilaiPsikotes === undefined && colPsikotes !== undefined) obsObj.nilaiPsikotes = colPsikotes;
+        if (!obsObj.catatanPsikotes && colCatatanPsikotes) obsObj.catatanPsikotes = colCatatanPsikotes;
       }
       obsObj.createdAt = formatDateTimeWib(rows[i][0] || obsObj.createdAt);
       result.observasiList.push(obsObj);
@@ -2404,6 +3278,9 @@ function getAllDatabaseData() {
           var parsedWsObj = JSON.parse(jsonStr);
           if (parsedWsObj) {
             parsedWsObj.updatedAt = formatDateTimeWib(rows[i][0] || parsedWsObj.updatedAt);
+            if (parsedWsObj.jadwalTpaAktif === undefined && rows[i][7]) {
+              parsedWsObj.jadwalTpaAktif = String(rows[i][7]).trim().toUpperCase() === "AKTIF";
+            }
             result.wawancaraSiswaList.push(parsedWsObj);
           }
         } catch (e) {}
@@ -2495,46 +3372,9 @@ function processForm(formObject) {
   const catatanItem = answers.find(function(item) { return item.question && item.question.includes("CATATAN KHUSUS"); });
   const catatanKhususText = catatanItem ? (catatanItem.newAnswer || "-") : (formObject.catatanKhusus || "-");
 
-  const currentSettings = getSettingsFromSheet();
-  const folderId = extractDriveFolderId(formObject.driveFolderUrl || currentSettings.driveFolderUrl);
-
-  let pdfUrl = (formObject.pdfUrl && formObject.pdfUrl.indexOf("/folders/") === -1 && formObject.pdfUrl.indexOf("/spreadsheets/") === -1) ? formObject.pdfUrl : "";
-  let savedFileId = "";
-  let fromClientPdf = false;
+  // Penyimpanan PDF otomatis ke Google Drive dinonaktifkan untuk Wawancara OTM agar hemat ruang (PDF tergabung otomatis di Buku Induk & tetap bisa diunduh manual)
+  const pdfUrl = "";
   const dateStr = Utilities.formatDate(new Date(), "Asia/Jakarta", "dd-MM-yyyy");
-  const pdfName = "Hasil_Wawancara_OTM_" + (formObject.idSiswa || "SPMB") + "_" + (formObject.namaSiswa || "Siswa").replace(/\s+/g, '_') + ".pdf";
-
-  try {
-    const folder = DriveApp.getFolderById(folderId);
-    try {
-      const existingFiles = folder.getFilesByName(pdfName);
-      while (existingFiles.hasNext()) {
-        existingFiles.next().setTrashed(true);
-      }
-    } catch (cleanErr) {}
-
-    let savedFile = null;
-    if (formObject.pdfBase64 && typeof formObject.pdfBase64 === "string" && formObject.pdfBase64.length > 100) {
-      const b64Parts = formObject.pdfBase64.split(",");
-      const rawB64 = b64Parts.length > 1 ? b64Parts[1] : b64Parts[0];
-      const pdfBytes = Utilities.base64Decode(rawB64);
-      const pdfBlob = Utilities.newBlob(pdfBytes, MimeType.PDF, pdfName);
-      savedFile = folder.createFile(pdfBlob);
-      fromClientPdf = true;
-    } else {
-      const htmlBody = createPDFTemplate(formObject, dateStr);
-      const pdfBlob = Utilities.newBlob(htmlBody, MimeType.HTML, pdfName + ".html").getAs(MimeType.PDF).setName(pdfName);
-      savedFile = folder.createFile(pdfBlob);
-    }
-
-    if (savedFile) {
-      savedFileId = savedFile.getId();
-      pdfUrl = "https://drive.google.com/file/d/" + savedFileId + "/view";
-      try {
-        savedFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-      } catch (shareErr) {}
-    }
-  } catch (e) {}
 
   const recordData = {
     id: "HO-" + Date.now(),
@@ -2572,14 +3412,16 @@ function processForm(formObject) {
   ], 2);
 
   return {
-    message: "Sukses! Data tersimpan di Spreadsheet dan file PDF telah disimpan di Folder Google Drive.",
+    message: "Sukses! Data wawancara orang tua telah disahkan dan disimpan ke Google Spreadsheet.",
     pdfUrl: pdfUrl,
-    fileId: savedFileId,
-    fromClientPdf: fromClientPdf
+    fileId: "",
+    folderPath: "",
+    fromClientPdf: false
   };
 }
 
 function createPDFTemplate(data, dateStr) {
+  const tpInfo = getSpmbAcademicYearInfo();
   const answers = typeof data.jsonAnswers === 'string' ? JSON.parse(data.jsonAnswers) : (data.jsonAnswers || []);
   let tableRows = "";
   let currentSection = "";
@@ -2635,7 +3477,7 @@ function createPDFTemplate(data, dateStr) {
     '</div>' +
     '<div class="judul">' +
     '<h3>LEMBAR HASIL OBSERVASI &amp; WAWANCARA ORANG TUA CALON MURID</h3>' +
-    '<p>Nomor Dokumen: ' + (data.idSiswa || "-") + '/HW-OTM/SPMB-SMPIT/2027 &bull; Tanggal: ' + dateStr + '</p>' +
+    '<p>Nomor Dokumen: ' + (data.idSiswa || "-") + '/HW-OTM/SPMB-SMPIT/' + tpInfo.startYear + ' &bull; Tanggal: ' + dateStr + '</p>' +
     '</div>' +
     '<table class="biodata-table">' +
     '<tr><td style="width:18%;font-weight:bold;">No. Pendaftaran</td><td style="width:32%;">: ' + (data.idSiswa || "-") + '</td><td style="width:18%;font-weight:bold;">Nama Ayah</td><td style="width:32%;">: ' + (data.namaAyah || "-") + '</td></tr>' +
@@ -2648,7 +3490,111 @@ function createPDFTemplate(data, dateStr) {
     '<div class="ttd-box"><p style="margin:0 0 4px 0;">Mengetahui &amp; Menyetujui,<br/><b>Orang Tua / Wali Calon Murid</b></p>' + ttdOrtuImg + '<div class="ttd-line">' + (data.namaAyah || data.namaIbu || "Orang Tua / Wali") + '</div></div>' +
     '<div class="ttd-box"><p style="margin:0 0 4px 0;">Depok, ' + dateStr + '<br/><b>Pewawancara SPMB</b></p>' + ttdPewawancaraImg + '<div class="ttd-line">' + (data.namaPewawancara || "Pewawancara") + '</div></div>' +
     '</div>' +
-    '<div class="pdf-footnote">Hasil Wawancara OTM SPMB SMPIT Pondok Duta TP 2027/2028 &bull; ' + (data.namaSiswa || "-") + ' (' + (data.idSiswa || "-") + ') &bull; Sah terverifikasi digital.</div>' +
+    '<div class="pdf-footnote">Hasil Wawancara OTM SPMB SMPIT Pondok Duta TP ' + tpInfo.academicYear + ' &bull; ' + (data.namaSiswa || "-") + ' (' + (data.idSiswa || "-") + ') &bull; Sah terverifikasi digital.</div>' +
+    '</body></html>';
+}
+
+function createObservasiSiswaPDFTemplate(data, dateStr) {
+  var rincianMapelParts = [];
+  if (data.nilaiMatematika !== undefined && data.nilaiMatematika !== "") rincianMapelParts.push("Matematika: " + data.nilaiMatematika);
+  if (data.nilaiIpa !== undefined && data.nilaiIpa !== "") rincianMapelParts.push("IPA: " + data.nilaiIpa);
+  if (data.nilaiBahasaIndonesia !== undefined && data.nilaiBahasaIndonesia !== "") rincianMapelParts.push("B. Indonesia: " + data.nilaiBahasaIndonesia);
+  if (data.nilaiBahasaInggris !== undefined && data.nilaiBahasaInggris !== "") rincianMapelParts.push("B. Inggris: " + data.nilaiBahasaInggris);
+  var rincianMapelHtml = rincianMapelParts.length > 0
+    ? '<div style="font-size:9px;color:#475569;margin-top:3px;">' + rincianMapelParts.join(' &bull; ') + '</div>'
+    : '';
+  var rawCatatan = String(data.catatanPenguji || "-");
+  var catatanRekomHtml = rawCatatan.replace(/\n/g, "<br/>");
+
+  var iqMatch = rawCatatan.match(/2\.\s*Estimasi Pencapaian IQ\s*&\s*Potensi Kognitif\s*:\s*\n?([^\n]+)/i);
+  var iqRentang = "";
+  var iqKategori = "";
+  if (iqMatch && iqMatch[1]) {
+    var iqHeader = iqMatch[1].trim().match(/^([^()]+?)\s*\(([^)]+)\)/);
+    if (iqHeader) {
+      iqRentang = iqHeader[1].trim();
+      iqKategori = iqHeader[2].trim();
+    }
+  }
+  var inklusiMatch = rawCatatan.match(/Status\s*:\s*([^|\n]+?)\s*\|\s*Level\s*:\s*([^\n]+)/i);
+  var statusInklusi = inklusiMatch ? inklusiMatch[1].trim() : "";
+  var levelInklusi = inklusiMatch ? inklusiMatch[2].trim().replace(/\.\s*$/, "") : "";
+  var gayaMatch = rawCatatan.match(/4\.\s*Cara Belajar yang Baik untuk Murid\s*\(([^)]+)\)\s*:/i);
+  var gayaBelajar = gayaMatch ? gayaMatch[1].trim() : "";
+  var penempatanMatch = rawCatatan.match(/7\.\s*Rekomendasi Penempatan\s*&\s*Pembinaan\s*:\s*\n?([\s\S]+)$/i);
+  var penempatanText = penempatanMatch ? penempatanMatch[1].trim() : "";
+  if (penempatanText.length > 95) penempatanText = penempatanText.substring(0, 95).trim() + "...";
+
+  var summaryCardsHtml = "";
+  if (iqRentang || statusInklusi || gayaBelajar) {
+    var isInklusi = statusInklusi.toLowerCase().indexOf("indikasi inklusi") !== -1;
+    var inklusiStyle = isInklusi ? "background:#fffbeb;border:1px solid #fcd34d;" : "background:#f0f9ff;border:1px solid #bae6fd;";
+    var inklusiLabelColor = isInklusi ? "#b45309" : "#0369a1";
+    summaryCardsHtml =
+      '<table style="width:100%;border-collapse:separate;border-spacing:6px 0;margin:8px -6px 8px -6px;page-break-inside:avoid;"><tr>' +
+      '<td style="width:33.3%;vertical-align:top;background:#eef2ff;border:1px solid #c7d2fe;border-radius:6px;padding:7px 8px;">' +
+      '<div style="font-size:8.5px;font-weight:bold;color:#3730a3;">Estimasi Pencapaian IQ</div>' +
+      '<div style="font-size:11px;font-weight:bold;color:#0f172a;margin-top:2px;">' + (iqRentang || "-") + '</div>' +
+      '<div style="font-size:9px;color:#475569;margin-top:2px;">' + (iqKategori || "Estimasi Indikatif SPMB") + '</div>' +
+      '</td>' +
+      '<td style="width:33.3%;vertical-align:top;' + inklusiStyle + 'border-radius:6px;padding:7px 8px;">' +
+      '<div style="font-size:8.5px;font-weight:bold;color:' + inklusiLabelColor + ';">Skrining Inklusi</div>' +
+      '<div style="font-size:11px;font-weight:bold;color:#0f172a;margin-top:2px;">' + (statusInklusi || "-") + '</div>' +
+      '<div style="font-size:9px;color:#475569;margin-top:2px;">' + (levelInklusi || "-") + '</div>' +
+      '</td>' +
+      '<td style="width:33.3%;vertical-align:top;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:6px;padding:7px 8px;">' +
+      '<div style="font-size:8.5px;font-weight:bold;color:#065f46;">Gaya &amp; Cara Belajar</div>' +
+      '<div style="font-size:11px;font-weight:bold;color:#0f172a;margin-top:2px;">' + (gayaBelajar || "-") + '</div>' +
+      '<div style="font-size:9px;color:#475569;margin-top:2px;">' + (penempatanText || "-") + '</div>' +
+      '</td>' +
+      '</tr></table>';
+  }
+
+  return '<html><head><style>' +
+    'body { font-family: Arial, sans-serif; padding: 20px 26px; font-size: 11px; color: #0f172a; }' +
+    '.kop { text-align: center; border-bottom: 3px double #064e3b; padding-bottom: 10px; margin-bottom: 12px; }' +
+    '.kop-yayasan { font-size: 11px; font-weight: bold; color: #047857; letter-spacing: 1px; margin: 0; }' +
+    '.kop-sekolah { font-size: 18px; font-weight: 900; color: #064e3b; margin: 2px 0; }' +
+    '.kop-sub { font-size: 10px; font-weight: bold; color: #334155; margin: 2px 0; }' +
+    '.kop-alamat { font-size: 9px; color: #475569; margin: 2px 0; }' +
+    '.judul { text-align: center; margin-bottom: 12px; }' +
+    '.judul h3 { font-size: 13px; font-weight: 900; margin: 0; text-decoration: underline; color: #0f172a; }' +
+    '.judul p { font-size: 10px; color: #475569; margin: 3px 0 0 0; font-weight: bold; }' +
+    '.info-table { width: 100%; border-collapse: collapse; margin-bottom: 12px; background: #f8fafc; border: 1px solid #cbd5e1; }' +
+    '.info-table td { padding: 5px 8px; font-size: 10px; vertical-align: top; }' +
+    'table.rubrik { width: 100%; border-collapse: collapse; margin-top: 6px; }' +
+    'table.rubrik th { background: #f1f5f9; border: 1px solid #cbd5e1; padding: 6px 8px; font-size: 10px; text-align: left; }' +
+    'table.rubrik td { border: 1px solid #cbd5e1; padding: 6px 8px; font-size: 10px; vertical-align: top; }' +
+    '.rekom-box { margin-top: 12px; padding: 10px 12px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 10px; line-height: 1.5; }' +
+    '.footer { margin-top: 18px; border-top: 1px solid #cbd5e1; padding-top: 8px; font-size: 9px; color: #475569; text-align: right; }' +
+    '</style></head><body>' +
+    '<div class="kop">' +
+    '<p class="kop-yayasan">YAYASAN PERGURUAN ISLAM PONDOK DUTA</p>' +
+    '<p class="kop-sekolah">SMPIT PONDOK DUTA</p>' +
+    '<p class="kop-sub">Terakreditasi "A" (BAN-PDM) | NPSN: 20276180</p>' +
+    '<p class="kop-alamat">Perumahan Pondok Duta, Jl. Duta Plaza No. 1, Kel. Tugu, Kec. Cimanggis, Kota Depok, Jawa Barat 16451</p>' +
+    '</div>' +
+    '<div class="judul">' +
+    '<h3>LEMBAR OBSERVASI CALON MURID BARU</h3>' +
+    '<p>No. Pendaftaran: ' + (data.noPendaftaran || "-") + ' &bull; Tanggal: ' + (data.tanggalObservasi || dateStr) + '</p>' +
+    '</div>' +
+    '<table class="info-table">' +
+    '<tr><td style="width:18%;font-weight:bold;">No. Pendaftaran</td><td style="width:32%;">: ' + (data.noPendaftaran || "-") + '</td><td style="width:18%;font-weight:bold;">NISN</td><td style="width:32%;">: ' + (data.nisn || "-") + '</td></tr>' +
+    '<tr><td style="font-weight:bold;">Nama Calon Murid</td><td>: <b>' + (data.namaSiswa || "-") + '</b></td><td style="font-weight:bold;">Asal SD/MI</td><td>: ' + (data.asalSekolah || "-") + '</td></tr>' +
+    '<tr><td style="font-weight:bold;">Guru / Penguji</td><td>: ' + (data.namaPenguji || "-") + '</td><td style="font-weight:bold;">Batas Daftar Ulang</td><td>: ' + (data.rekomendasi === "Tidak Diterima" ? "-" : (data.tanggalMaksimalDaftarUlang || "-")) + '</td></tr>' +
+    '</table>' +
+    '<table class="rubrik"><thead><tr>' +
+    '<th style="width:6%;text-align:center;">No</th><th style="width:30%;">Komponen Observasi Siswa</th><th style="width:14%;text-align:center;">Skor (0-100)</th><th>Catatan &amp; Rubrik Evaluasi Penguji</th>' +
+    '</tr></thead><tbody>' +
+    '<tr><td style="text-align:center;">1</td><td><b>Tahsin &amp; Tajwid Al-Qur&#39;an</b></td><td style="text-align:center;font-weight:bold;color:#047857;">' + (data.nilaiTahsin || 0) + '</td><td>' + (data.catatanTahsin || "-") + '</td></tr>' +
+    '<tr><td style="text-align:center;">2</td><td><b>Tahfidz (Hafalan Al-Qur&#39;an)</b><br/><span style="font-size:9px;color:#64748b;">Diuji: ' + (data.juzDiuji || "Juz 30") + '</span></td><td style="text-align:center;font-weight:bold;color:#047857;">' + (data.nilaiTahfidz || 0) + '</td><td>' + (data.catatanTahfidz || "-") + '</td></tr>' +
+    '<tr><td style="text-align:center;">3</td><td><b>Karakter, Adab &amp; Kemandirian</b></td><td style="text-align:center;font-weight:bold;color:#047857;">' + (data.nilaiKarakterAdab || 0) + '</td><td>' + (data.catatanKarakterAdab || "-") + '</td></tr>' +
+    '<tr><td style="text-align:center;">4</td><td><b>Potensi Akademik Dasar</b>' + rincianMapelHtml + '</td><td style="text-align:center;font-weight:bold;color:#047857;">' + (data.nilaiAkademikDasar || 0) + '</td><td>' + (data.catatanAkademikDasar || "-") + '</td></tr>' +
+    '<tr><td style="text-align:center;">5</td><td><b>Psikotes &amp; Potensi Belajar</b></td><td style="text-align:center;font-weight:bold;color:#047857;">' + (data.nilaiPsikotes !== undefined && data.nilaiPsikotes !== "" ? data.nilaiPsikotes : "-") + '</td><td>' + (data.catatanPsikotes || "-") + '</td></tr>' +
+    '<tr style="background:#f8fafc;font-weight:bold;"><td colspan="2" style="text-align:right;">TOTAL SKOR / RATA-RATA:</td><td style="text-align:center;color:#064e3b;">' + (data.totalSkor || 0) + ' / ' + (data.rataRata || 0) + '</td><td>Rekomendasi Penguji: <span style="text-transform:uppercase;color:#065f46;">' + (data.rekomendasi || "-") + '</span></td></tr>' +
+    '</tbody></table>' +
+    '<div class="rekom-box"><b>Catatan Rekomendasi (HRD Pendidikan &bull; Psikolog Pendidikan &bull; Pakar Akademisi):</b>' + summaryCardsHtml + '<div style="margin-top:4px;">' + catatanRekomHtml + '</div></div>' +
+    '<div class="footer"><b>Depok, ' + (data.tanggalObservasi || dateStr) + '</b><br/>Tim Penguji SPMB SMPIT Pondok Duta</div>' +
     '</body></html>';
 }
 
@@ -2656,6 +3602,24 @@ function processObservasiSiswa(data) {
   setupSheets();
   const ss = getSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_SISWA_OBS);
+  const tpInfo = getSpmbAcademicYearInfo();
+
+  // Penyimpanan PDF otomatis ke Google Drive dinonaktifkan untuk Observasi Siswa agar hemat ruang (PDF tergabung otomatis di Buku Induk & tetap bisa diunduh manual)
+  const pdfUrl = "";
+
+  var cleanDataForJson = {};
+  Object.keys(data || {}).forEach(function(k) {
+    if (k !== "pdfBase64" && k !== "imgBase64" && k !== "action" && k !== "driveFolderUrl" && k !== "menuFolder") {
+      cleanDataForJson[k] = data[k];
+    }
+  });
+  cleanDataForJson.pdfUrl = pdfUrl;
+
+  var nMtk = data.nilaiMatematika !== undefined && data.nilaiMatematika !== null ? data.nilaiMatematika : (data.rincianAkademik && data.rincianAkademik.matematika !== undefined ? data.rincianAkademik.matematika : "");
+  var nIpa = data.nilaiIpa !== undefined && data.nilaiIpa !== null ? data.nilaiIpa : (data.rincianAkademik && data.rincianAkademik.ipa !== undefined ? data.rincianAkademik.ipa : "");
+  var nBindo = data.nilaiBahasaIndonesia !== undefined && data.nilaiBahasaIndonesia !== null ? data.nilaiBahasaIndonesia : (data.rincianAkademik && data.rincianAkademik.bahasaIndonesia !== undefined ? data.rincianAkademik.bahasaIndonesia : "");
+  var nBing = data.nilaiBahasaInggris !== undefined && data.nilaiBahasaInggris !== null ? data.nilaiBahasaInggris : (data.rincianAkademik && data.rincianAkademik.bahasaInggris !== undefined ? data.rincianAkademik.bahasaInggris : "");
+  var nPsikotes = data.nilaiPsikotes !== undefined && data.nilaiPsikotes !== null ? data.nilaiPsikotes : "";
 
   upsertRowByKey(sheet, 1, data.noPendaftaran, [
     formatDateTimeWib(data.createdAt || new Date()),
@@ -2675,8 +3639,14 @@ function processObservasiSiswa(data) {
     data.rataRata || 0,
     data.rekomendasi || "Diterima",
     data.catatanPenguji || "",
-    data.pdfUrl || "",
-    safeJsonRecordString(data)
+    pdfUrl,
+    safeJsonRecordString(cleanDataForJson),
+    nMtk,
+    nIpa,
+    nBindo,
+    nBing,
+    nPsikotes,
+    data.catatanPsikotes || ""
   ], 2);
 
   const lulusSheet = ss.getSheetByName(SHEET_KELULUSAN);
@@ -2687,13 +3657,13 @@ function processObservasiSiswa(data) {
   };
   const newStatus = statusMap[data.rekomendasi] || "PROSES_SELEKSI";
   const pesan = newStatus === "LULUS"
-    ? "Selamat! Berdasarkan hasil evaluasi observasi siswa dan wawancara orang tua, ananda dinyatakan DITERIMA di SMPIT PONDOK DUTA TP 2027/2028."
+    ? "Selamat! Berdasarkan hasil evaluasi observasi siswa dan wawancara orang tua, ananda dinyatakan DITERIMA di SMPIT PONDOK DUTA TP " + tpInfo.academicYear + "."
     : (newStatus === "CADANGAN"
       ? "Ananda berada pada posisi CADANGAN dengan nilai rata-rata " + data.rataRata + "."
       : "Mohon maaf, ananda belum memenuhi kuota penerimaan SMPIT Pondok Duta tahun ini.");
 
   const jadwalDaftarUlangVal = newStatus === "LULUS"
-    ? (data.tanggalMaksimalDaftarUlang || "20 - 25 Januari 2027")
+    ? (data.tanggalMaksimalDaftarUlang || "20 - 25 Januari " + tpInfo.startYear)
     : "-";
 
   let existingKirim = "BELUM";
@@ -2727,5 +3697,12 @@ function processObservasiSiswa(data) {
     existingUnduh
   ], 2);
 
-  return { success: true, message: "Observasi Siswa & Status Kelulusan berhasil disimpan di Spreadsheet!" };
+  return {
+    success: true,
+    pdfUrl: pdfUrl,
+    fileId: "",
+    folderPath: "",
+    fromClientPdf: false,
+    message: "Observasi Siswa dan rincian 4 mapel akademik berhasil disimpan ke Google Spreadsheet!"
+  };
 }

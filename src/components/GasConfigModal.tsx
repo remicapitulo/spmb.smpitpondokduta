@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { gasService } from '../services/gasService';
-import { GOOGLE_APPS_SCRIPT_CODE, DEFAULT_SPREADSHEET_ID } from '../services/gasCodeSnippet';
+import { GOOGLE_APPS_SCRIPT_CODE, DEFAULT_SPREADSHEET_ID, DEFAULT_DRIVE_FOLDER_URL } from '../services/gasCodeSnippet';
+import { getAcademicYear, getAcademicYearFolderCode } from '../types';
 import { 
   Database, 
   Link, 
@@ -434,7 +435,7 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <label className="font-extrabold text-slate-800 flex items-center gap-1.5 text-xs">
                   <FolderOpen className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>1. Link Folder Google Drive (Penyimpanan PDF Hasil Wawancara)</span>
+                  <span>1. Link Folder Utama Google Drive (Penyimpanan Otomatis PDF Buku Induk)</span>
                 </label>
                 {driveFolderUrl && (
                   <a
@@ -452,11 +453,11 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
                 type="text"
                 value={driveFolderUrl}
                 onChange={(e) => setDriveFolderUrl(e.target.value)}
-                placeholder="https://drive.google.com/drive/folders/1jAcyugqheVYkOG-RnuuqQgeUMvfwrVEo"
+                placeholder={DEFAULT_DRIVE_FOLDER_URL}
                 className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-300 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 font-mono text-xs text-slate-900"
               />
-              <p className="text-[10px] text-slate-500">
-                Masukkan Link URL lengkap Folder Google Drive atau ID Folder tempat menyimpan file PDF hasil wawancara orang tua &amp; observasi siswa.
+              <p className="text-[10px] text-slate-500 leading-relaxed">
+                Sistem otomatis membuat folder tahun ajaran SPMB (aktif saat ini: <strong className="font-mono text-emerald-800">{getAcademicYearFolderCode()}</strong> untuk TP {getAcademicYear()}, otomatis berganti setiap bulan Agustus) beserta subfolder <strong className="text-slate-700">Data Induk</strong> untuk arsip PDF Buku Induk lengkap. Untuk menghemat ruang Google Drive, hasil Wawancara OTM dan Observasi Murid hanya disimpan di Spreadsheet (unduh PDF manual tetap tersedia di pratinjau).
               </p>
             </div>
 
@@ -526,7 +527,7 @@ export const GasConfigModal: React.FC<Props> = ({ isOpen, onClose, onConfigChang
                           ✓ Tersimpan di Sheet &quot;Setting&quot; ({Math.round(logoUrl.length / 1024)} KB)
                         </span>
                         <a
-                          href={driveFolderUrl || 'https://drive.google.com/drive/folders/1jAcyugqheVYkOG-RnuuqQgeUMvfwrVEo'}
+                          href={driveFolderUrl || DEFAULT_DRIVE_FOLDER_URL}
                           target="_blank"
                           rel="noreferrer"
                           className="text-[10px] text-emerald-700 underline shrink-0"

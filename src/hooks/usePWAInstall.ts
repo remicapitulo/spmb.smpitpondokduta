@@ -5,17 +5,39 @@ export interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+interface RelatedApplication {
+  id?: string;
+  platform: string;
+  url?: string;
+  version?: string;
+}
+
 declare global {
   interface Window {
     __pwaDeferredPrompt?: BeforeInstallPromptEvent | null;
   }
+  interface Navigator {
+    getInstalledRelatedApps?: () => Promise<RelatedApplication[]>;
+  }
 }
+
+const INSTALLED_STORAGE_KEY = 'spmb_pwa_installed_on_device';
 
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() => {
     return typeof window !== 'undefined' && window.__pwaDeferredPrompt ? window.__pwaDeferredPrompt : null;
   });
   const [isInstalled, setIsInstalled] = useState(false);
+  const [isAppInstalledOnDevice, setIsAppInstalledOnDevice] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (window.__pwaDeferredPrompt) return false;
+    try {
+      return localStorage.getItem(INSTALLED_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [checkingInstalledApp, setCheckingInstalledApp] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
   const [isAndroid, setIsAndroid] = useState(false);
   const [isTablet, setIsTablet] = useState(false);
@@ -24,7 +46,9 @@ export function usePWAInstall() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    // Check if running in standalone mode (already installed)
+    let cancelled = false;
+
+    // Check if running in standalone mode (already inside installed PWA)
     const checkStandalone = () => {
       const standalone =
         window.matchMedia('(display-mode: standalone)').matches ||
@@ -33,8 +57,17 @@ export function usePWAInstall() {
         (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
         document.referrer.startsWith('android-app://');
       setIsInstalled(standalone);
+      if (standalone) {
+        setIsAppInstalledOnDevice(true);
+        try {
+          localStorage.setItem(INSTALLED_STORAGE_KEY, '1');
+        } catch {
+          // ignore storage errors
+        }
+      }
+      return standalone;
     };
-    checkStandalone();
+    const isCurrentlyStandalone = checkStandalone();
 
     // Check if running inside an iframe (e.g., AI Studio Preview window)
     try {
@@ -58,9 +91,34 @@ export function usePWAInstall() {
     setIsAndroid(androidDetected);
     setIsTablet(tabletDetected);
 
+    // Deteksi apakah aplikasi PWA sudah terinstal di perangkat meskipun dibuka lewat browser biasa
+    if (!isCurrentlyStandalone && typeof navigator !== 'undefined' && typeof navigator.getInstalledRelatedApps === 'function') {
+      setCheckingInstalledApp(true);
+      navigator
+        .getInstalledRelatedApps()
+        .then((apps) => {
+          if (cancelled) return;
+          if (Array.isArray(apps) && apps.length > 0) {
+            setIsAppInstalledOnDevice(true);
+            try {
+              localStorage.setItem(INSTALLED_STORAGE_KEY, '1');
+            } catch {
+              // ignore
+            }
+          }
+        })
+        .catch(() => {
+          // Ignore unsupported browser context errors
+        })
+        .finally(() => {
+          if (!cancelled) setCheckingInstalledApp(false);
+        });
+    }
+
     // Sync with global prompt if already captured before component mounted
     if (window.__pwaDeferredPrompt) {
       setDeferredPrompt(window.__pwaDeferredPrompt);
+      setIsAppInstalledOnDevice(false);
     }
 
     const handleBeforeInstallPrompt = (e: Event) => {
@@ -68,18 +126,33 @@ export function usePWAInstall() {
       const promptEvent = e as BeforeInstallPromptEvent;
       window.__pwaDeferredPrompt = promptEvent;
       setDeferredPrompt(promptEvent);
+      setIsAppInstalledOnDevice(false);
+      try {
+        localStorage.removeItem(INSTALLED_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
     };
 
     const handleGlobalPromptAvailable = () => {
       if (window.__pwaDeferredPrompt) {
         setDeferredPrompt(window.__pwaDeferredPrompt);
+        setIsAppInstalledOnDevice(false);
       }
     };
 
     const handleAppInstalled = () => {
       window.__pwaDeferredPrompt = null;
-      setIsInstalled(true);
+      setIsAppInstalledOnDevice(true);
       setDeferredPrompt(null);
+      try {
+        localStorage.setItem(INSTALLED_STORAGE_KEY, '1');
+      } catch {
+        // ignore
+      }
+      // Note: do NOT force isInstalled (standalone) true while still in browser tab;
+      // checkStandalone() verifies whether this window is actually standalone.
+      checkStandalone();
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
@@ -89,13 +162,17 @@ export function usePWAInstall() {
 
     const mediaQuery = window.matchMedia('(display-mode: standalone)');
     const handleMediaChange = (e: MediaQueryListEvent) => {
-      if (e.matches) setIsInstalled(true);
+      if (e.matches) {
+        setIsInstalled(true);
+        setIsAppInstalledOnDevice(true);
+      }
     };
     if (mediaQuery.addEventListener) {
       mediaQuery.addEventListener('change', handleMediaChange);
     }
 
     return () => {
+      cancelled = true;
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('pwa-install-available', handleGlobalPromptAvailable);
       window.removeEventListener('appinstalled', handleAppInstalled);
@@ -114,8 +191,13 @@ export function usePWAInstall() {
       const { outcome } = await activePrompt.userChoice;
       if (outcome === 'accepted') {
         window.__pwaDeferredPrompt = null;
-        setIsInstalled(true);
+        setIsAppInstalledOnDevice(true);
         setDeferredPrompt(null);
+        try {
+          localStorage.setItem(INSTALLED_STORAGE_KEY, '1');
+        } catch {
+          // ignore
+        }
         return true;
       }
     } catch (err) {
@@ -123,6 +205,62 @@ export function usePWAInstall() {
     }
     return false;
   }, [deferredPrompt]);
+
+  /**
+   * Mencoba langsung membuka aplikasi PWA yang sudah terinstal di perangkat menggunakan
+   * custom protocol handler `web+spmbpd://` (terdaftar lewat manifest.json `protocol_handlers`).
+   * Mengembalikan `true` jika fokus jendela berpindah (aplikasi PWA / dialog OS terbuka),
+   * atau `false` jika browser belum mendaftarkan protocol handler (misal iOS atau PWA versi lama).
+   */
+  const openInstalledPWA = useCallback(async (subtab: string = 'wawancara-siswa'): Promise<boolean> => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+
+    const protocolUrl = `web+spmbpd://open?tab=dashboard-siswa&subtab=${encodeURIComponent(subtab)}`;
+
+    return new Promise<boolean>((resolve) => {
+      let launched = false;
+      let settled = false;
+
+      const finish = (didLaunch: boolean) => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('blur', onBlurOrHide);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.clearTimeout(timerId);
+        resolve(didLaunch);
+      };
+
+      const onBlurOrHide = () => {
+        launched = true;
+        finish(true);
+      };
+
+      const onVisibilityChange = () => {
+        if (document.hidden) {
+          launched = true;
+          finish(true);
+        }
+      };
+
+      window.addEventListener('blur', onBlurOrHide);
+      document.addEventListener('visibilitychange', onVisibilityChange);
+
+      const timerId = window.setTimeout(() => {
+        finish(launched);
+      }, 1100);
+
+      try {
+        const link = document.createElement('a');
+        link.href = protocolUrl;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      } catch {
+        finish(false);
+      }
+    });
+  }, []);
 
   // Download a 1-click Desktop Shortcut (.url) launcher for Windows/Mac/Desktop
   const downloadDesktopShortcut = useCallback(() => {
@@ -145,11 +283,14 @@ export function usePWAInstall() {
   return {
     isInstallable: hasPrompt,
     isInstalled,
+    isAppInstalledOnDevice: isInstalled || isAppInstalledOnDevice,
+    checkingInstalledApp,
     isIOS,
     isAndroid,
     isTablet,
     isInIframe,
     install,
+    openInstalledPWA,
     downloadDesktopShortcut,
   };
 }

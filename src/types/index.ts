@@ -1,11 +1,48 @@
 export type UserRole = 'public' | 'siswa' | 'guru' | 'admin' | 'pengawas' | 'wawancara-otm' | 'observasi-siswa';
 
 /**
- * Menghitung Tahun Pelajaran SPMB secara resmi.
- * Tahun Pelajaran aktif saat ini: "2027/2028"
+ * Menghitung Tahun Pelajaran SPMB secara otomatis berdasarkan kalender WIB (Asia/Jakarta).
+ * Setiap memasuki bulan Agustus, siklus SPMB otomatis beralih ke Tahun Pelajaran berikutnya:
+ * - Agustus 2026 s.d. Juli 2027 -> Tahun Pelajaran SPMB "2027/2028" (Folder: "2728")
+ * - Agustus 2027 s.d. Juli 2028 -> Tahun Pelajaran SPMB "2028/2029" (Folder: "2829")
  */
-export const getAcademicYear = (): string => {
-  return '2027/2028';
+export const getAcademicYear = (referenceDate?: Date): string => {
+  const baseDate = referenceDate instanceof Date && !Number.isNaN(referenceDate.getTime())
+    ? referenceDate
+    : new Date();
+  let year = baseDate.getFullYear();
+  let month = baseDate.getMonth() + 1;
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: 'numeric',
+    }).formatToParts(baseDate);
+    const yPart = Number(parts.find((p) => p.type === 'year')?.value);
+    const mPart = Number(parts.find((p) => p.type === 'month')?.value);
+    if (!Number.isNaN(yPart) && !Number.isNaN(mPart) && yPart > 2000 && mPart >= 1 && mPart <= 12) {
+      year = yPart;
+      month = mPart;
+    }
+  } catch {
+    // Fallback ke waktu lokal perangkat
+  }
+  const startYear = month >= 8 ? year + 1 : year;
+  const endYear = startYear + 1;
+  return `${startYear}/${endYear}`;
+};
+
+/**
+ * Menghasilkan kode 4 digit folder Tahun Ajaran SPMB (misal "2027/2028" -> "2728").
+ * Otomatis berganti setiap bulan Agustus mengikuti pergantian siklus SPMB.
+ */
+export const getAcademicYearFolderCode = (referenceDate?: Date): string => {
+  const ay = getAcademicYear(referenceDate);
+  const parts = ay.split('/');
+  if (parts.length === 2 && parts[0].length >= 2 && parts[1].length >= 2) {
+    return `${parts[0].slice(-2)}${parts[1].slice(-2)}`;
+  }
+  return '2728';
 };
 
 export interface DataSiswa {
@@ -318,6 +355,12 @@ export interface WawancaraSiswaData {
   alasanBlokirTpa?: string;
   waktuBlokirTpa?: string;
   diblokirOleh?: string;
+  // Pengaturan Jadwal Buka & Tutup Soal TPA Khusus per Murid (Tersimpan di Database Wawancara_Siswa)
+  jadwalTpaAktif?: boolean;
+  jadwalTpaWaktuBuka?: string; // ISO string / YYYY-MM-DDTHH:mm
+  jadwalTpaWaktuTutup?: string; // ISO string / YYYY-MM-DDTHH:mm
+  jadwalTpaUpdatedBy?: string;
+  jadwalTpaUpdatedAt?: string;
   updatedAt: string;
 }
 
@@ -429,6 +472,7 @@ export interface DataIndukSiswa {
   tanggalDiterima: string;
   catatanKhusus?: string;
   updatedAt?: string;
+  linkPdfBukuInduk?: string;
 }
 
 export interface UserAccount {

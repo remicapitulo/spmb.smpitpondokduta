@@ -9,7 +9,6 @@ export default async function handler(req: Request): Promise<Response> {
     return new Response(null, {
       status: 204,
       headers: {
-        'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'POST, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type',
       },
@@ -24,7 +23,14 @@ export default async function handler(req: Request): Promise<Response> {
   }
 
   try {
-    const body = (await req.json().catch(() => ({}))) as CatatanRekomendasiRequest;
+    const rawBody = await req.json().catch(() => null);
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return Response.json(
+        { error: 'Format data permintaan tidak valid.' },
+        { status: 400 }
+      );
+    }
+    const body = rawBody as CatatanRekomendasiRequest;
     const netlifyEnv = (globalThis as any)?.Netlify?.env;
     const apiKey =
       (typeof netlifyEnv?.get === 'function' ? netlifyEnv.get('GEMINI_API_KEY') : undefined) ||
