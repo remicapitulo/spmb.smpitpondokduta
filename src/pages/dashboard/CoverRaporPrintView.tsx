@@ -237,11 +237,11 @@ export const CoverRaporPrintView: React.FC<Props> = ({ data, onClose, logoUrl })
   const handleSaveConfig = (key: string, val: string) => {
     localStorage.setItem(key, val);
     if (key === 'spmb_rapor_kepsek_nama') {
-      gasService.saveAppSettings({ kepalaSekolahNama: val });
+      gasService.saveAppSettings({ kepalaSekolahNama: val }, undefined, { silent: true });
     } else if (key === 'spmb_rapor_kepsek_nik') {
-      gasService.saveAppSettings({ kepalaSekolahNik: val.replace(/^NIK[\.\:\s]*/i, '').trim() });
+      gasService.saveAppSettings({ kepalaSekolahNik: val.replace(/^NIK[\.\:\s]*/i, '').trim() }, undefined, { silent: true });
     } else if (key === 'spmb_rapor_tanggal_pengesahan') {
-      gasService.saveAppSettings({ tanggalPengesahan: val });
+      gasService.saveAppSettings({ tanggalPengesahan: val }, undefined, { silent: true });
     }
   };
 

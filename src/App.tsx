@@ -9,6 +9,7 @@ import { GasConfigModal } from './components/GasConfigModal';
 import { PanduanDeployModal } from './components/PanduanDeployModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { AppDialogHost } from './components/AppDialogModal';
+import { GlobalLoadingHost } from './components/GlobalLoadingOverlay';
 import { useAntiInspectProtection } from './hooks/useAntiInspectProtection';
 
 import { HomePage } from './pages/HomePage';
@@ -347,6 +348,9 @@ export default function App() {
 
       {/* Global Aesthetic Confirmation & Alert Dialog Host */}
       <AppDialogHost />
+
+      {/* Global Centered Database Save / Sync Loading Lock Overlay */}
+      <GlobalLoadingHost />
 
     </div>
   );

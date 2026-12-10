@@ -84,44 +84,50 @@ export const SiswaDashboard: React.FC<Props> = ({
   const [customYangLainQ9, setCustomYangLainQ9] = useState<string>('');
   const [customYangLainQ31, setCustomYangLainQ31] = useState<string>('');
 
+  const qrActiveNo = biodataForm.noPendaftaran || (currentUser?.role === 'siswa' ? currentUser.kodePendaftaran : '') || '';
+  const qrIsSelfSiswa = currentUser?.role === 'siswa' && (currentUser.kodePendaftaran || '').toUpperCase() === qrActiveNo.toUpperCase();
+  const qrEffectiveNama = biodataForm.namaLengkap || (qrIsSelfSiswa ? currentUser?.namaSiswa : '') || '';
+  const qrEffectiveAsal = biodataForm.asalSekolah || (qrIsSelfSiswa ? currentUser?.sekolahAsal : '') || '';
+  const qrEffectiveOrtu = biodataForm.namaAyah || biodataForm.namaIbu || (qrIsSelfSiswa ? currentUser?.namaOrangTua : '') || '';
+  const qrEffectiveHp = biodataForm.noHpAyah || biodataForm.noHpIbu || biodataForm.nomorHandphone || biodataForm.nomorTelepon || (qrIsSelfSiswa ? currentUser?.nomorHp : '') || '';
+
   useEffect(() => {
-    const activeNo = biodataForm.noPendaftaran || (currentUser?.role === 'siswa' ? currentUser.kodePendaftaran : '');
-    if (activeNo) {
-      let hostOrigin = typeof window !== 'undefined' && window.location ? window.location.origin : '';
-      if (hostOrigin.includes('localhost') || hostOrigin.includes('127.0.0.1')) {
-        hostOrigin = 'https://ais-pre-v4ovydp5l654kzwgy4biwq-755407641990.asia-southeast1.run.app';
-      } else if (hostOrigin.includes('ais-dev-')) {
-        hostOrigin = hostOrigin.replace('ais-dev-', 'ais-pre-');
-      }
-
-      const isSelfSiswa = currentUser?.role === 'siswa' && (currentUser.kodePendaftaran || '').toUpperCase() === activeNo.toUpperCase();
-      const effectiveNama = biodataForm.namaLengkap || (isSelfSiswa ? currentUser?.namaSiswa : '') || '';
-      const effectiveAsal = biodataForm.asalSekolah || (isSelfSiswa ? currentUser?.sekolahAsal : '') || '';
-      const effectiveOrtu = biodataForm.namaAyah || biodataForm.namaIbu || (isSelfSiswa ? currentUser?.namaOrangTua : '') || '';
-      const effectiveHp = biodataForm.noHpAyah || biodataForm.noHpIbu || biodataForm.nomorHandphone || biodataForm.nomorTelepon || (isSelfSiswa ? currentUser?.nomorHp : '') || '';
-
-      // Gunakan URL ringkas agar modul kotak QR Code berukuran besar, renggang, dan langsung terbaca kamera HP dari layar tanpa perlu zoom
-      const queryParams = new URLSearchParams({
-        verifikasi: 'true',
-        no: activeNo
-      });
-      if (effectiveNama && effectiveNama !== 'Calon Peserta Didik') queryParams.set('nama', effectiveNama);
-      if (effectiveAsal && effectiveAsal !== 'SD/MI Asal') queryParams.set('asal', effectiveAsal);
-      if (effectiveOrtu && effectiveOrtu !== '-') queryParams.set('ortu', effectiveOrtu);
-      if (effectiveHp && effectiveHp !== '-') queryParams.set('hp', effectiveHp);
-
-      const verificationUrl = `${hostOrigin}/?${queryParams.toString()}`;
-
-      QRCode.toDataURL(verificationUrl, {
-        width: 560,
-        margin: 2,
-        color: { dark: '#000000', light: '#ffffff' },
-        errorCorrectionLevel: 'L'
-      })
-        .then((url) => setCardQrDataUrl(url))
-        .catch(() => {});
+    if (!qrActiveNo) return;
+    let cancelled = false;
+    let hostOrigin = typeof window !== 'undefined' && window.location ? window.location.origin : '';
+    if (hostOrigin.includes('localhost') || hostOrigin.includes('127.0.0.1')) {
+      hostOrigin = 'https://ais-pre-v4ovydp5l654kzwgy4biwq-755407641990.asia-southeast1.run.app';
+    } else if (hostOrigin.includes('ais-dev-')) {
+      hostOrigin = hostOrigin.replace('ais-dev-', 'ais-pre-');
     }
-  }, [biodataForm, currentUser]);
+
+    // Gunakan URL ringkas agar modul kotak QR Code berukuran besar, renggang, dan langsung terbaca kamera HP dari layar tanpa perlu zoom
+    const queryParams = new URLSearchParams({
+      verifikasi: 'true',
+      no: qrActiveNo
+    });
+    if (qrEffectiveNama && qrEffectiveNama !== 'Calon Peserta Didik') queryParams.set('nama', qrEffectiveNama);
+    if (qrEffectiveAsal && qrEffectiveAsal !== 'SD/MI Asal') queryParams.set('asal', qrEffectiveAsal);
+    if (qrEffectiveOrtu && qrEffectiveOrtu !== '-') queryParams.set('ortu', qrEffectiveOrtu);
+    if (qrEffectiveHp && qrEffectiveHp !== '-') queryParams.set('hp', qrEffectiveHp);
+
+    const verificationUrl = `${hostOrigin}/?${queryParams.toString()}`;
+
+    QRCode.toDataURL(verificationUrl, {
+      width: 560,
+      margin: 2,
+      color: { dark: '#000000', light: '#ffffff' },
+      errorCorrectionLevel: 'L'
+    })
+      .then((url) => {
+        if (!cancelled) setCardQrDataUrl(url);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [qrActiveNo, qrEffectiveNama, qrEffectiveAsal, qrEffectiveOrtu, qrEffectiveHp]);
 
   useEffect(() => {
     if (currentUser?.role === 'siswa' && currentUser?.kodePendaftaran) {
@@ -147,6 +153,17 @@ export const SiswaDashboard: React.FC<Props> = ({
                   (prev.noPendaftaran || '').trim().toUpperCase() ===
                     (incomingWs.noPendaftaran || activeNo).trim().toUpperCase();
                 if (!sameStudent) return incomingWs;
+                const sameSchedule =
+                  Boolean(prev.jadwalTpaAktif) === Boolean(incomingWs.jadwalTpaAktif) &&
+                  (prev.jadwalTpaWaktuBuka || '') === (incomingWs.jadwalTpaWaktuBuka || '') &&
+                  (prev.jadwalTpaWaktuTutup || '') === (incomingWs.jadwalTpaWaktuTutup || '') &&
+                  (prev.jadwalTpaUpdatedAt || '') === (incomingWs.jadwalTpaUpdatedAt || '');
+                const mergedStartTime = sameSchedule
+                  ? incomingWs.waktuMulaiTesPotensi || prev.waktuMulaiTesPotensi
+                  : incomingWs.waktuMulaiTesPotensi || '';
+                const mergedStartKey = sameSchedule
+                  ? incomingWs.jadwalTpaStartScheduleKey || prev.jadwalTpaStartScheduleKey
+                  : incomingWs.jadwalTpaStartScheduleKey || '';
                 const prevHasAnswers = Object.keys(prev.jawabanTesPotensi || {}).length > 0;
                 if (prevHasAnswers) {
                   // Pertahankan seluruh jawaban & skor lokal murid yang sedang mengerjakan;
@@ -159,6 +176,8 @@ export const SiswaDashboard: React.FC<Props> = ({
                     jadwalTpaWaktuTutup: incomingWs.jadwalTpaWaktuTutup,
                     jadwalTpaUpdatedBy: incomingWs.jadwalTpaUpdatedBy,
                     jadwalTpaUpdatedAt: incomingWs.jadwalTpaUpdatedAt,
+                    waktuMulaiTesPotensi: mergedStartTime,
+                    jadwalTpaStartScheduleKey: mergedStartKey,
                     isBlockedTpa: incomingWs.isBlockedTpa,
                     alasanBlokirTpa: incomingWs.alasanBlokirTpa,
                     waktuBlokirTpa: incomingWs.waktuBlokirTpa,
@@ -168,6 +187,8 @@ export const SiswaDashboard: React.FC<Props> = ({
                 return {
                   ...prev,
                   ...incomingWs,
+                  waktuMulaiTesPotensi: mergedStartTime,
+                  jadwalTpaStartScheduleKey: mergedStartKey,
                 };
               });
             }
@@ -200,6 +221,17 @@ export const SiswaDashboard: React.FC<Props> = ({
             !prev.noPendaftaran ||
             (prev.noPendaftaran || '').trim().toUpperCase() === activeNo.trim().toUpperCase();
           if (!sameStudent) return latestWs;
+          const sameSchedule =
+            Boolean(prev.jadwalTpaAktif) === Boolean(latestWs.jadwalTpaAktif) &&
+            (prev.jadwalTpaWaktuBuka || '') === (latestWs.jadwalTpaWaktuBuka || '') &&
+            (prev.jadwalTpaWaktuTutup || '') === (latestWs.jadwalTpaWaktuTutup || '') &&
+            (prev.jadwalTpaUpdatedAt || '') === (latestWs.jadwalTpaUpdatedAt || '');
+          const mergedStartTime = sameSchedule
+            ? latestWs.waktuMulaiTesPotensi || prev.waktuMulaiTesPotensi
+            : latestWs.waktuMulaiTesPotensi || '';
+          const mergedStartKey = sameSchedule
+            ? latestWs.jadwalTpaStartScheduleKey || prev.jadwalTpaStartScheduleKey
+            : latestWs.jadwalTpaStartScheduleKey || '';
           const prevHasAnswers = Object.keys(prev.jawabanTesPotensi || {}).length > 0;
           if (prevHasAnswers) {
             return {
@@ -210,6 +242,8 @@ export const SiswaDashboard: React.FC<Props> = ({
               jadwalTpaWaktuTutup: latestWs.jadwalTpaWaktuTutup,
               jadwalTpaUpdatedBy: latestWs.jadwalTpaUpdatedBy,
               jadwalTpaUpdatedAt: latestWs.jadwalTpaUpdatedAt,
+              waktuMulaiTesPotensi: mergedStartTime,
+              jadwalTpaStartScheduleKey: mergedStartKey,
               isBlockedTpa: latestWs.isBlockedTpa,
               alasanBlokirTpa: latestWs.alasanBlokirTpa,
               waktuBlokirTpa: latestWs.waktuBlokirTpa,
@@ -219,6 +253,8 @@ export const SiswaDashboard: React.FC<Props> = ({
           return {
             ...prev,
             ...latestWs,
+            waktuMulaiTesPotensi: mergedStartTime,
+            jadwalTpaStartScheduleKey: mergedStartKey,
           };
         });
       }

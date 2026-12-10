@@ -8,6 +8,7 @@ import { downloadElementAsPdf, generateElementPdfBase64 } from '../../utils/down
 import { LOGO_PONDOK_DUTA_BASE64 } from '../../assets/logoBase64';
 import { ObservasiSiswaOfficialDocument } from './HasilObservasiSiswaPrintView';
 import { extractTesPotensiSummary } from '../../utils/tesPotensiSummary';
+import { withGlobalLoading } from '../../components/GlobalLoadingOverlay';
 
 interface Props {
   data: DataIndukSiswa;
@@ -1139,41 +1140,52 @@ export const BukuIndukPrintView: React.FC<Props> = ({ data, onClose }) => {
     setDownloadFeedback(null);
 
     try {
-      const docElement = docRef.current;
-      let pdfBase64 = '';
-      if (docElement) {
-        try {
-          const safeName = (data.namaLengkap || 'Murid').replace(/\s+/g, '_');
-          const safeNis = (data.nis || data.noPendaftaran || 'PD').replace(/\s+/g, '_');
-          const fileName = `Buku_Induk_Siswa_${safeNis}_${safeName}.pdf`;
-          const generated = await generateElementPdfBase64({
-            element: docElement,
-            fileName,
-            pdfTitle: `Buku Induk & Lampiran Seleksi Murid - ${data.namaLengkap}`,
-            footerText: `Buku Induk Siswa & Lampiran Resmi SMPIT Pondok Duta TP ${tahunPelajaran} · ${data.namaLengkap} (${data.noPendaftaran || '-'}) · Terdaftar & Sah.`,
-            margin: 10,
-            format: 'f4'
-          });
-          pdfBase64 = generated.pdfBase64 || '';
-        } catch {
-          pdfBase64 = '';
-        }
-      }
+      await withGlobalLoading(
+        `Menyiapkan PDF Buku Induk (${data.namaLengkap})...`,
+        async (update) => {
+          const docElement = docRef.current;
+          let pdfBase64 = '';
+          if (docElement) {
+            try {
+              const safeName = (data.namaLengkap || 'Murid').replace(/\s+/g, '_');
+              const safeNis = (data.nis || data.noPendaftaran || 'PD').replace(/\s+/g, '_');
+              const fileName = `Buku_Induk_Siswa_${safeNis}_${safeName}.pdf`;
+              const generated = await generateElementPdfBase64({
+                element: docElement,
+                fileName,
+                pdfTitle: `Buku Induk & Lampiran Seleksi Murid - ${data.namaLengkap}`,
+                footerText: `Buku Induk Siswa & Lampiran Resmi SMPIT Pondok Duta TP ${tahunPelajaran} · ${data.namaLengkap} (${data.noPendaftaran || '-'}) · Terdaftar & Sah.`,
+                margin: 10,
+                format: 'f4'
+              });
+              pdfBase64 = generated.pdfBase64 || '';
+            } catch {
+              pdfBase64 = '';
+            }
+          }
 
-      const res = await gasService.saveBukuIndukPdfToDrive(data, pdfBase64 || undefined);
-      if (res.success && res.pdfUrl) {
-        setDrivePdfUrl(res.pdfUrl);
-        setDownloadFeedback({
-          type: 'success',
-          text: res.message
-        });
-      } else {
-        setDownloadFeedback({
-          type: 'error',
-          text: res.message
-        });
-      }
-      setTimeout(() => setDownloadFeedback(null), 6500);
+          update(
+            `Mengunggah PDF Buku Induk (${data.namaLengkap}) ke Google Drive...`,
+            'Menyimpan file PDF ke Google Drive dan mencatat link-nya di database. Mohon tunggu hingga selesai.'
+          );
+
+          const res = await gasService.saveBukuIndukPdfToDrive(data, pdfBase64 || undefined, { silent: true });
+          if (res.success && res.pdfUrl) {
+            setDrivePdfUrl(res.pdfUrl);
+            setDownloadFeedback({
+              type: 'success',
+              text: res.message
+            });
+          } else {
+            setDownloadFeedback({
+              type: 'error',
+              text: res.message
+            });
+          }
+          setTimeout(() => setDownloadFeedback(null), 6500);
+        },
+        'Sedang merender dokumen F4 beserta Lampiran 1 & 2. Mohon jangan klik layar atau menekan keyboard.'
+      );
     } catch (err) {
       setDownloadFeedback({
         type: 'error',

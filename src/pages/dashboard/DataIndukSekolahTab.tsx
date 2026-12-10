@@ -75,7 +75,6 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
   }, []);
 
   const [dbTick, setDbTick] = useState(0);
-  const isAutoUpgradingF4Ref = useRef(false);
 
   const loadDataInduk = () => {
     const list = gasService.getDataIndukList();
@@ -88,30 +87,6 @@ export const DataIndukSekolahTab: React.FC<Props> = ({
     });
     setEditingNisMap(nisMap);
   };
-
-  // Sinkronisasi otomatis PDF Buku Induk format F4 (persis seperti Preview: Buku Induk + Lampiran 1 + Lampiran 2)
-  // untuk data murid di Buku Induk yang belum memiliki PDF format F4 terbaru di Google Drive
-  useEffect(() => {
-    if (isAutoUpgradingF4Ref.current || dataIndukList.length === 0) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-
-    const unsyncedItems = dataIndukList.filter((item) => !gasService.isBukuIndukF4PdfSynced(item));
-    if (unsyncedItems.length === 0) return;
-
-    isAutoUpgradingF4Ref.current = true;
-    (async () => {
-      try {
-        for (const item of unsyncedItems) {
-          setSavingPdfNoPend(item.noPendaftaran);
-          await gasService.saveBukuIndukPdfToDrive(item);
-        }
-      } finally {
-        setSavingPdfNoPend(null);
-        isAutoUpgradingF4Ref.current = false;
-        loadDataInduk();
-      }
-    })();
-  }, [dataIndukList.length]);
 
   // Ambil daftar seluruh siswa dengan status kelulusan "LULUS" atau rekomendasi observasi "Diterima"
   const lulusStudents = useMemo(() => {

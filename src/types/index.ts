@@ -349,6 +349,8 @@ export interface WawancaraSiswaData {
   benarPsikotes?: number;
   statusTesAkademik?: 'BELUM' | 'PROSES' | 'SELESAI';
   statusTesPsikotes?: 'BELUM' | 'PROSES' | 'SELESAI';
+  waktuMulaiTesPotensi?: string;
+  jadwalTpaStartScheduleKey?: string;
   waktuSelesaiTesPotensi?: string;
   // Status Sanksi / Blokir Kecurangan (Mencontek) saat Tes Potensi Murid
   isBlockedTpa?: boolean;

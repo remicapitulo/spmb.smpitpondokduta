@@ -10,6 +10,7 @@ import { gasService } from '../../services/gasService';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 import { useAntiInspectProtection } from '../../hooks/useAntiInspectProtection';
 import { PWAInstallButton } from '../../components/PWAInstallButton';
+import { acquireBodyScrollLock, releaseBodyScrollLock } from '../../components/GlobalLoadingOverlay';
 import {
   Brain,
   BookOpen,
@@ -51,6 +52,38 @@ interface TesPotensiMuridPanelProps {
 }
 
 const MAX_LOCKDOWN_VIOLATIONS = 3;
+const EXAM_START_STORAGE_KEY = 'spmb_tpm_exam_start_map_v1';
+
+function readExamStartMs(sessionKey: string): number {
+  if (!sessionKey || typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(EXAM_START_STORAGE_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as Record<string, number>;
+    const val = Number(parsed?.[sessionKey] || 0);
+    return Number.isFinite(val) && val > 0 ? val : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeExamStartMs(sessionKey: string, startedAtMs: number): void {
+  if (!sessionKey || typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(EXAM_START_STORAGE_KEY);
+    const parsed: Record<string, number> = raw ? JSON.parse(raw) : {};
+    parsed[sessionKey] = startedAtMs;
+    const keys = Object.keys(parsed);
+    if (keys.length > 50) {
+      for (const oldKey of keys.slice(0, keys.length - 50)) {
+        delete parsed[oldKey];
+      }
+    }
+    window.localStorage.setItem(EXAM_START_STORAGE_KEY, JSON.stringify(parsed));
+  } catch {
+    // Abaikan jika penyimpanan lokal dibatasi browser
+  }
+}
 
 export function hitungSkorTesPotensi(
   jawabanMap: Record<string, number> = {},
@@ -273,6 +306,61 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
 
   const canAccessPwaExam = isInstalled || (isAdminPreview && adminSimulatedPwa);
 
+  // Kunci sesi jadwal per murid agar waktu mulai ujian tercatat per sesi jadwal aktif
+  const scheduleSessionKey = useMemo(() => {
+    if (!jadwalTpa.aktif || !jadwalTpa.waktuBuka || !jadwalTpa.waktuTutup) return '';
+    const studentKey = (
+      wawancaraSiswaForm.noPendaftaran ||
+      wawancaraSiswaForm.namaLengkap ||
+      'SISWA-SPMB'
+    )
+      .trim()
+      .toUpperCase();
+    return `${studentKey}::${jadwalTpa.waktuBuka}::${jadwalTpa.waktuTutup}::${jadwalTpa.updatedAt || ''}`;
+  }, [
+    jadwalTpa.aktif,
+    jadwalTpa.waktuBuka,
+    jadwalTpa.waktuTutup,
+    jadwalTpa.updatedAt,
+    wawancaraSiswaForm.noPendaftaran,
+    wawancaraSiswaForm.namaLengkap,
+  ]);
+
+  // Waktu mulai ujian (ms): hanya terisi SETELAH murid klik tombol "Kerjakan Tes Sekarang"
+  const [localExamStartMs, setLocalExamStartMs] = useState<number>(0);
+  const [previewExamStartMs, setPreviewExamStartMs] = useState<number>(0);
+
+  // Sinkronkan waktu mulai dari penyimpanan lokal / database saat sesi jadwal berubah
+  useEffect(() => {
+    setPreviewExamStartMs(0);
+    if (!scheduleSessionKey) {
+      setLocalExamStartMs(0);
+      return;
+    }
+    const storedMs = readExamStartMs(scheduleSessionKey);
+    const formStartMs =
+      wawancaraSiswaForm.jadwalTpaStartScheduleKey === scheduleSessionKey &&
+      wawancaraSiswaForm.waktuMulaiTesPotensi
+        ? new Date(wawancaraSiswaForm.waktuMulaiTesPotensi).getTime()
+        : 0;
+    const validFormMs = Number.isFinite(formStartMs) && formStartMs > 0 ? formStartMs : 0;
+    const resolvedMs =
+      storedMs > 0 && validFormMs > 0
+        ? Math.min(storedMs, validFormMs)
+        : storedMs || validFormMs;
+    if (resolvedMs > 0 && storedMs === 0) {
+      writeExamStartMs(scheduleSessionKey, resolvedMs);
+    }
+    setLocalExamStartMs(resolvedMs);
+  }, [
+    scheduleSessionKey,
+    wawancaraSiswaForm.jadwalTpaStartScheduleKey,
+    wawancaraSiswaForm.waktuMulaiTesPotensi,
+  ]);
+
+  const effectiveExamStartMs =
+    isAdminPreview && adminSimulatedPwa ? previewExamStartMs : localExamStartMs;
+
   useEffect(() => {
     const syncTpaConfig = () => {
       setBankSoal(getDynamicBankSoal());
@@ -314,7 +402,7 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
   );
 
   // Evaluasi status jadwal waktu buka & tutup soal TPA
-  // Posisi default adalah TERKUNCI (NOT_SCHEDULED) hingga Admin/Pengawas mengatur & mengaktifkan waktu ujian
+  // Waktu mundur HANYA mulai berjalan setelah murid menekan tombol "Kerjakan Tes Sekarang"
   const scheduleStatus = useMemo(() => {
     const openTime = jadwalTpa.waktuBuka ? new Date(jadwalTpa.waktuBuka).getTime() : 0;
     const closeTime = jadwalTpa.waktuTutup ? new Date(jadwalTpa.waktuTutup).getTime() : 0;
@@ -330,30 +418,76 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
       return {
         state: 'NOT_SCHEDULED' as const,
         remainingMs: 0,
+        allocatedDurationMs: 0,
         untilOpenMs: 0,
+        examStartMs: 0,
+        examEndMs: 0,
+        effectiveEndMs: 0,
       };
     }
 
+    const allocatedDurationMs = Math.max(0, closeTime - openTime);
+
+    // Jika murid sudah menekan tombol "Kerjakan Tes Sekarang" pada sesi jadwal ini
+    if (effectiveExamStartMs > 0) {
+      const examEndMs = effectiveExamStartMs + allocatedDurationMs;
+      if (nowMs >= examEndMs) {
+        return {
+          state: 'CLOSED' as const,
+          remainingMs: 0,
+          allocatedDurationMs,
+          untilOpenMs: 0,
+          examStartMs: effectiveExamStartMs,
+          examEndMs,
+          effectiveEndMs: examEndMs,
+        };
+      }
+      return {
+        state: 'OPEN_COUNTDOWN' as const,
+        remainingMs: Math.max(0, examEndMs - nowMs),
+        allocatedDurationMs,
+        untilOpenMs: 0,
+        examStartMs: effectiveExamStartMs,
+        examEndMs,
+        effectiveEndMs: examEndMs,
+      };
+    }
+
+    // Murid belum menekan tombol "Kerjakan Tes Sekarang"
     if (nowMs < openTime) {
       return {
         state: 'BEFORE_OPEN' as const,
         remainingMs: 0,
+        allocatedDurationMs,
         untilOpenMs: openTime - nowMs,
+        examStartMs: 0,
+        examEndMs: 0,
+        effectiveEndMs: closeTime,
       };
     }
     if (nowMs > closeTime) {
       return {
         state: 'CLOSED' as const,
         remainingMs: 0,
+        allocatedDurationMs,
         untilOpenMs: 0,
+        examStartMs: 0,
+        examEndMs: 0,
+        effectiveEndMs: closeTime,
       };
     }
+
+    // Jadwal sudah dibuka, menunggu murid menekan "Kerjakan Tes Sekarang" (timer belum berjalan)
     return {
-      state: 'OPEN_COUNTDOWN' as const,
-      remainingMs: Math.max(0, closeTime - nowMs),
+      state: 'READY_TO_START' as const,
+      remainingMs: allocatedDurationMs,
+      allocatedDurationMs,
       untilOpenMs: 0,
+      examStartMs: 0,
+      examEndMs: 0,
+      effectiveEndMs: closeTime,
     };
-  }, [jadwalTpa, nowMs]);
+  }, [jadwalTpa, nowMs, effectiveExamStartMs]);
 
   const isBlockedBySanction = Boolean(wawancaraSiswaForm.isBlockedTpa);
   const isLockedBySchedule =
@@ -577,8 +711,7 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
   useEffect(() => {
     if (!isExamStarted) return;
 
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    acquireBodyScrollLock('tpm-lockdown');
 
     // Jebak tombol Back browser/Android agar tidak bisa keluar dari layar ujian
     try {
@@ -630,7 +763,7 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
     window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseBodyScrollLock('tpm-lockdown');
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
@@ -723,6 +856,38 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
 
   const handleStartExamNow = async () => {
     if (isBlockedBySanction || isLockedBySchedule || !canAccessPwaExam) return;
+
+    // Mulai hitung mundur tepat saat murid menekan "Kerjakan Tes Sekarang"
+    if (effectiveExamStartMs <= 0 && scheduleSessionKey) {
+      const startedAtMs = Date.now();
+      setNowMs(startedAtMs);
+      if (isAdminPreview && adminSimulatedPwa) {
+        setPreviewExamStartMs(startedAtMs);
+      } else {
+        writeExamStartMs(scheduleSessionKey, startedAtMs);
+        setLocalExamStartMs(startedAtMs);
+        const startedAtIso = new Date(startedAtMs).toISOString();
+        setWawancaraSiswaForm((prev) => ({
+          ...prev,
+          waktuMulaiTesPotensi: startedAtIso,
+          jadwalTpaStartScheduleKey: scheduleSessionKey,
+        }));
+        if (wawancaraSiswaForm.noPendaftaran) {
+          gasService
+            .saveWawancaraSiswa(
+              {
+                ...wawancaraSiswaForm,
+                noPendaftaran: wawancaraSiswaForm.noPendaftaran,
+                waktuMulaiTesPotensi: startedAtIso,
+                jadwalTpaStartScheduleKey: scheduleSessionKey,
+              } as WawancaraSiswaData,
+              { silent: true }
+            )
+            .catch(() => {});
+        }
+      }
+    }
+
     isSubmittingFinishRef.current = false;
     setActiveViolationReason(null);
     setShowFinishConfirmModal(false);
@@ -1146,6 +1311,8 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
               ? scheduleStatus.remainingMs > 0 && scheduleStatus.remainingMs <= 5 * 60 * 1000
                 ? 'bg-rose-950 text-white border-rose-700'
                 : 'bg-slate-900 text-white border-slate-800'
+              : scheduleStatus.state === 'READY_TO_START'
+              ? 'bg-slate-900 text-white border-slate-800'
               : scheduleStatus.state === 'BEFORE_OPEN'
               ? 'bg-amber-50 text-amber-950 border-amber-300'
               : 'bg-rose-50 text-rose-950 border-rose-300'
@@ -1154,7 +1321,8 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
           <div className="flex items-start sm:items-center gap-3.5">
             <div
               className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                scheduleStatus.state === 'OPEN_COUNTDOWN'
+                scheduleStatus.state === 'OPEN_COUNTDOWN' ||
+                scheduleStatus.state === 'READY_TO_START'
                   ? 'bg-white/10 text-emerald-300'
                   : scheduleStatus.state === 'BEFORE_OPEN'
                   ? 'bg-amber-200/70 text-amber-800'
@@ -1171,6 +1339,7 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
               <div className="text-sm font-bold flex items-center gap-2">
                 <CalendarClock className="w-4 h-4 opacity-75 shrink-0" />
                 <span>
+                  {scheduleStatus.state === 'READY_TO_START' && 'Jadwal Ujian Siap Dimulai'}
                   {scheduleStatus.state === 'OPEN_COUNTDOWN' && 'Waktu Ujian Sedang Berlangsung'}
                   {scheduleStatus.state === 'NOT_SCHEDULED' &&
                     'Soal Tes Potensi Murid (TPA) Masih Terkunci'}
@@ -1186,6 +1355,17 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
                     Menunggu Admin / Pengawas Observasi Murid mengatur dan mengaktifkan jadwal waktu
                     pengerjaan soal.
                   </span>
+                ) : scheduleStatus.state === 'OPEN_COUNTDOWN' ? (
+                  <>
+                    Mulai Mengerjakan:{' '}
+                    <strong className="font-semibold">
+                      {new Date(scheduleStatus.examStartMs).toLocaleString('id-ID')}
+                    </strong>{' '}
+                    · Selesai Pukul:{' '}
+                    <strong className="font-semibold">
+                      {new Date(scheduleStatus.examEndMs).toLocaleString('id-ID')}
+                    </strong>
+                  </>
                 ) : (
                   <>
                     Dibuka:{' '}
@@ -1194,12 +1374,18 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
                         ? new Date(jadwalTpa.waktuBuka).toLocaleString('id-ID')
                         : '-'}
                     </strong>{' '}
-                    · Ditutup:{' '}
+                    · Batas Mulai:{' '}
                     <strong className="font-semibold">
                       {jadwalTpa.waktuTutup
                         ? new Date(jadwalTpa.waktuTutup).toLocaleString('id-ID')
                         : '-'}
                     </strong>
+                    {scheduleStatus.state === 'READY_TO_START' && (
+                      <div className="text-[11px] text-emerald-300/95 mt-0.5">
+                        Waktu mundur baru mulai dihitung setelah Ananda klik tombol Kerjakan Tes
+                        Sekarang.
+                      </div>
+                    )}
                   </>
                 )}
               </div>
@@ -1207,10 +1393,23 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
           </div>
 
           <div className="shrink-0 text-left sm:text-right">
+            {scheduleStatus.state === 'READY_TO_START' && (
+              <div className="px-4 py-2 rounded-xl bg-white/10 border border-white/15">
+                <div className="text-[11px] font-medium text-emerald-300">
+                  Durasi Pengerjaan
+                </div>
+                <div className="text-lg sm:text-xl font-bold font-mono tabular-nums tracking-wide text-white">
+                  {formatDurationMs(scheduleStatus.allocatedDurationMs)}
+                </div>
+                <div className="text-[10px] text-slate-300">
+                  Belum berjalan · Klik mulai
+                </div>
+              </div>
+            )}
             {scheduleStatus.state === 'OPEN_COUNTDOWN' && (
               <div className="px-4 py-2 rounded-xl bg-white/10 border border-white/15">
                 <div className="text-[11px] font-medium text-emerald-300">
-                  Estimasi Sisa Waktu
+                  Sisa Waktu Pengerjaan
                 </div>
                 <div className="text-lg sm:text-xl font-bold font-mono tabular-nums tracking-wide text-white">
                   {formatDurationMs(scheduleStatus.remainingMs)}
@@ -1256,7 +1455,7 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
                     jadwalTpa.waktuBuka
                   ).toLocaleString('id-ID')}. Pastikan Ananda sudah siap sebelum waktu dimulai.`
                 : `Batas waktu pengerjaan soal telah berakhir pada ${new Date(
-                    jadwalTpa.waktuTutup
+                    scheduleStatus.effectiveEndMs || jadwalTpa.waktuTutup
                   ).toLocaleString('id-ID')}.`}
             </p>
             {onRefreshSchedule && (
@@ -1389,7 +1588,11 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
                 className="px-6 py-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm inline-flex items-center justify-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors shadow-sm"
               >
                 <Play className="w-4 h-4 fill-current" />
-                <span>Kerjakan Tes Sekarang</span>
+                <span>
+                  {scheduleStatus.state === 'OPEN_COUNTDOWN'
+                    ? 'Lanjutkan Tes Sekarang'
+                    : 'Kerjakan Tes Sekarang'}
+                </span>
               </button>
             </div>
           </div>
@@ -1511,18 +1714,35 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
                 </span>
               </div>
               <div className="text-xs opacity-80">
-                Dibuka:{' '}
-                <strong className="font-semibold">
-                  {jadwalTpa.waktuBuka
-                    ? new Date(jadwalTpa.waktuBuka).toLocaleString('id-ID')
-                    : '-'}
-                </strong>{' '}
-                · Ditutup:{' '}
-                <strong className="font-semibold">
-                  {jadwalTpa.waktuTutup
-                    ? new Date(jadwalTpa.waktuTutup).toLocaleString('id-ID')
-                    : '-'}
-                </strong>
+                {scheduleStatus.state === 'OPEN_COUNTDOWN' && scheduleStatus.examStartMs > 0 ? (
+                  <>
+                    Mulai Mengerjakan:{' '}
+                    <strong className="font-semibold">
+                      {new Date(scheduleStatus.examStartMs).toLocaleString('id-ID')}
+                    </strong>{' '}
+                    · Selesai Pukul:{' '}
+                    <strong className="font-semibold">
+                      {new Date(scheduleStatus.examEndMs).toLocaleString('id-ID')}
+                    </strong>
+                  </>
+                ) : (
+                  <>
+                    Dibuka:{' '}
+                    <strong className="font-semibold">
+                      {jadwalTpa.waktuBuka
+                        ? new Date(jadwalTpa.waktuBuka).toLocaleString('id-ID')
+                        : '-'}
+                    </strong>{' '}
+                    · Ditutup:{' '}
+                    <strong className="font-semibold">
+                      {scheduleStatus.effectiveEndMs
+                        ? new Date(scheduleStatus.effectiveEndMs).toLocaleString('id-ID')
+                        : jadwalTpa.waktuTutup
+                        ? new Date(jadwalTpa.waktuTutup).toLocaleString('id-ID')
+                        : '-'}
+                    </strong>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -1531,7 +1751,7 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
             {scheduleStatus.state === 'OPEN_COUNTDOWN' && (
               <div className="px-4 py-2 rounded-xl bg-white/10 border border-white/15">
                 <div className="text-[11px] font-medium text-emerald-300">
-                  Estimasi Sisa Waktu
+                  Sisa Waktu Pengerjaan
                 </div>
                 <div className="text-lg sm:text-xl font-bold font-mono tabular-nums tracking-wide text-white">
                   {formatDurationMs(scheduleStatus.remainingMs)}
@@ -1694,7 +1914,7 @@ export const TesPotensiMuridPanel: React.FC<TesPotensiMuridPanelProps> = ({
                   jadwalTpa.waktuBuka
                 ).toLocaleString('id-ID')}. Pastikan Ananda sudah siap sebelum waktu dimulai.`
               : `Batas waktu pengerjaan soal telah berakhir pada ${new Date(
-                  jadwalTpa.waktuTutup
+                  scheduleStatus.effectiveEndMs || jadwalTpa.waktuTutup
                 ).toLocaleString('id-ID')}. Silakan klik tombol di bawah untuk menyerahkan jawaban terakhir Ananda.`}
           </p>
           <div className="pt-1">
